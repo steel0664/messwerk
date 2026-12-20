@@ -284,7 +284,7 @@ async function btConnect(){
       filters:[{namePrefix:'GLM'},{namePrefix:'Bosch'},{namePrefix:'PLR'},{namePrefix:'Zamo'},{services:[SVC_FDE8]},{services:[SVC_A]},{services:[SVC_MT]}],
       optionalServices:KNOWN_SVCS()
     });
-    bt.dev = dev; bt.chars=[]; bt.writeCh=null;
+    bt.dev = dev; bt.chars=[]; bt.writeCh=null; bt.writeScore=0;
     dev.addEventListener('gattserverdisconnected', ()=>{ setBt(false); log('Getrennt'); });
     log('Verbinde mit '+dev.name+' …');
     const srv = await dev.gatt.connect();
@@ -299,11 +299,17 @@ async function btConnect(){
           ch.addEventListener('characteristicvaluechanged', onBtData);
           try{ await ch.startNotifications(); bt.chars.push(ch); }catch(e){ log('  Abo fehlgeschlagen: '+e.message); }
         }
-        if ((pr.write||pr.writeWithoutResponse) && (ch.uuid===CHR_A || (!bt.writeCh && svc.uuid!=='0000180f-0000-1000-8000-00805f9b34fb'))) bt.writeCh = ch;
+        // Befehlskanal wählen: bekannter Bosch-Messkanal (c0d1/c0d2) vor Kanal mit Schreiben+Benachrichtigen vor sonstigen.
+        // Wichtig: z. B. 02a6c1a7 [read,write] ist ein Einstellungskanal und darf nicht verwendet werden.
+        if (pr.write||pr.writeWithoutResponse){
+          const score = /^02a6c0d[12]-/.test(ch.uuid) ? 3 : (pr.notify||pr.indicate) ? 2 : 1;
+          if (score > (bt.writeScore||0)){ bt.writeCh = ch; bt.writeScore = score; }
+        }
       }
     }
     // Startsequenz wie MeasureOn: Auto-Sync einschalten, Sync-Einstellungen setzen
     if (bt.writeCh?.uuid.startsWith('02a6c0d')){ await btWrite(CMD_AUTOSYNC); await btWrite(CMD_SYNCCFG); }
+    log('Befehlskanal: '+(bt.writeCh?.uuid||'keiner'));
     if (!bt.chars.length) log('⚠️ Keine Characteristic mit Benachrichtigungen gefunden. → Service-UUID des Messkanals mit „nRF Connect“ ermitteln und unten eintragen.');
     setBt(true, dev.name);
     toast('Verbunden: '+dev.name+(getProfile()?' (angelerntes Profil aktiv)':''));
