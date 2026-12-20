@@ -50,6 +50,14 @@
   canvas{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff;touch-action:none;display:block}
   .toolbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
   .toolbar button.act{background:var(--ink);color:#fff}
+  #skPanel{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fafbf9}
+  .pf{display:flex;align-items:center;gap:8px;margin:5px 0;padding:4px 6px;border-radius:8px;border:2px solid transparent}
+  .pf span{width:200px;font-size:14px} .pf.chk span{width:auto}
+  .pf input[type=number],.pf input:not([type]){flex:1;min-width:80px}
+  .pf em{font-style:normal;color:var(--muted);font-size:13px}
+  .pf.tgt{border-color:var(--acc);background:var(--acc2)}
+  .room{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:10px}
+  .room td{padding:5px 6px}
   .log{font-family:ui-monospace,monospace;font-size:11px;max-height:120px;overflow:auto;background:#111;color:#9fe;padding:6px;border-radius:6px;white-space:pre-wrap}
   .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:.3s;pointer-events:none}
   .toast.show{opacity:1}
@@ -147,7 +155,9 @@
     </div>
     <div class="toolbar" id="skTools">
       <button class="b sm act" data-tool="line">📐 Maßlinie</button>
-      <button class="b sm" data-tool="wall">🧱 Wandzug</button>
+      <button class="b sm" data-tool="wall">🏠 Raum</button>
+      <button class="b sm" data-tool="door">🚪 Tür</button>
+      <button class="b sm" data-tool="window">🪟 Fenster</button>
       <button class="b sm" data-tool="text">🔤 Text</button>
       <button class="b sm" data-tool="select">👆 Auswählen</button>
       <button class="b sm" id="skUndo">↶ Rückgängig</button>
@@ -157,14 +167,8 @@
     <div class="row" style="margin-top:8px" id="skEdit">
       <span class="muted" id="skHint">Linie ziehen → wird ausgewählt → nächste Lasermessung wird zugewiesen.</span>
     </div>
-    <div class="row hidden" style="margin-top:6px" id="skSelBox">
-      <b>Auswahl:</b>
-      <input id="skVal" type="number" step="any" placeholder="Wert" style="width:120px">
-      <input id="skLbl" placeholder="Bezeichnung" style="width:160px">
-      <button class="b sm p" id="skApply">Übernehmen</button>
-      <button class="b sm d" id="skDelEl">Element löschen</button>
-    </div>
-    <p class="muted" id="skArea"></p>
+    <div id="skPanel" class="hidden"></div>
+    <div id="skRooms"></div>
   </div>
 </section>
 
@@ -231,7 +235,7 @@ function onMeasurement(m, src){
   // 1) aktives Rechnerfeld?
   if (activeTab==='calc' && calcFocus!=null){ fillCalcField(m); return; }
   // 2) ausgewählte Skizzen-Linie?
-  if (activeTab==='sketch' && skSelected && skSelected.type!=='text'){ assignToSelected(m); return; }
+  if (activeTab==='sketch' && skHandleMeasurement(m)) return;
   // 3) sonst ins Protokoll
   addItem({label:'Messung', value:m, kind:'len'});
 }
@@ -498,13 +502,13 @@ const _fmt = fmt; fmt = (v,k)=> k==='num' ? (+v).toLocaleString('de-DE',{maximum
 
 /* ================= Skizze / Foto ================= */
 const cv = $('#cv'), ctx = cv.getContext('2d');
-let skTool='line', skSelected=null, drag=null, imgCache={};
+let skTool='line', skSelected=null, drag=null, imgCache={}, skFocusEl=null;
 const SK = () => { const p=P(); return p.sketches.find(s=>s.id===p.curSketch) || p.sketches[0]; };
 function ensureSketch(){ const p=P(); if(!p.sketches.length){ p.sketches.push({id:uid(),name:'Skizze 1',bg:null,els:[],w:1200,h:800}); } if(!SK()||!p.curSketch) p.curSketch=p.sketches[0].id; }
 function renderSkSel(){
   ensureSketch();
   $('#skSel').innerHTML = P().sketches.map(s=>`<option value="${s.id}" ${s.id===SK().id?'selected':''}>${esc(s.name)}${s.bg?' 📷':''}</option>`).join('');
-  const s=SK(); cv.width=s.w; cv.height=s.h; skSelected=null; showSel(); draw();
+  const s=SK(); cv.width=s.w; cv.height=s.h; skSelected=null; renderPanel(); draw();
 }
 $('#skSel').onchange = e=>{ P().curSketch=e.target.value; save(); renderSkSel(); };
 $('#skNew').onclick = ()=>{ const p=P(); const s={id:uid(),name:'Skizze '+(p.sketches.length+1),bg:null,els:[],w:1200,h:800}; p.sketches.push(s); p.curSketch=s.id; save(); renderSkSel(); };
@@ -521,17 +525,23 @@ $('#skPhoto').onchange = e=>{
 };
 $('#skTools').addEventListener('click', e=>{ const t=e.target.dataset.tool; if(t) setTool(t); });
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && activeTab==='sketch') setTool('select'); });
+const TOOL_HINT = {
+  line:'Linie ziehen → wird ausgewählt → nächste Lasermessung wird zugewiesen.',
+  wall:'Raum zeichnen: Eckpunkte nacheinander antippen, zum Schließen auf den Startpunkt tippen (Doppeltipp bricht ab). Danach der Reihe nach die Wände messen, anschließend die Raumhöhe.',
+  door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
+  window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
+  text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Ziehen verschiebt.'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
-  $('#skHint').textContent = {line:'Linie ziehen → wird ausgewählt → nächste Lasermessung wird zugewiesen.',
-    wall:'Wandzug: nacheinander Eckpunkte antippen. Auf den Startpunkt tippen schließt den Raum (Fläche wird berechnet). Doppeltipp beendet.',
-    text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.', select:'Element antippen zum Bearbeiten, ziehen zum Verschieben.'}[t];
+  $('#skHint').textContent = TOOL_HINT[t];
   draw();
 }
-$('#skUndo').onclick = ()=>{ SK().els.pop(); skSelected=null; wallChain=null; save(); showSel(); draw(); };
+$('#skUndo').onclick = ()=>{ SK().els.pop(); skSelected=null; wallChain=null; save(); renderPanel(); draw(); };
 $('#skPng').onclick = ()=>{ const sel=skSelected; skSelected=null; draw(); download(cv.toDataURL('image/png'), SK().name+'.png'); skSelected=sel; draw(); };
 
+/* ---------- Geometrie ---------- */
 function pos(e){ const r=cv.getBoundingClientRect(); return {x:(e.clientX-r.left)*cv.width/r.width, y:(e.clientY-r.top)*cv.height/r.height}; }
 const scale = ()=> cv.width / cv.getBoundingClientRect().width || 1;
 function snap(p){ // an vorhandenen Endpunkten einrasten
@@ -539,6 +549,36 @@ function snap(p){ // an vorhandenen Endpunkten einrasten
   SK().els.forEach(el=>{ (el.pts||[]).forEach(q=>{ const d=Math.hypot(q.x-p.x,q.y-p.y); if(d<R&&(!best||d<best.d)) best={d,q}; }); });
   return best? {x:best.q.x,y:best.q.y} : p;
 }
+function projSeg(p,a,b){ const l2=sq(b.x-a.x)+sq(b.y-a.y); let t=l2?((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/l2:0; t=Math.max(0,Math.min(1,t)); return {t, d:Math.hypot(p.x-(a.x+t*(b.x-a.x)),p.y-(a.y+t*(b.y-a.y)))}; }
+const distSeg = (p,a,b) => projSeg(p,a,b).d;
+function inPoly(p,pts){ let c=false; for(let i=0,j=pts.length-1;i<pts.length;j=i++){ const a=pts[i], b=pts[j]; if(((a.y>p.y)!==(b.y>p.y)) && p.x < (b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) c=!c; } return c; }
+const segPts = (el,i) => [el.pts[i], el.pts[(i+1)%el.pts.length]];
+function inNormal(el,i){ // Einheitsnormale ins Rauminnere
+  const [a,b]=segPts(el,i), L=Math.hypot(b.x-a.x,b.y-a.y)||1; let nv={x:-(b.y-a.y)/L, y:(b.x-a.x)/L};
+  const m={x:(a.x+b.x)/2+nv.x*4, y:(a.y+b.y)/2+nv.y*4};
+  if (el.closed && !inPoly(m, el.pts)) nv={x:-nv.x,y:-nv.y};
+  return nv;
+}
+function roomPPM(el){ // Pixel pro Meter aus den bemaßten Wänden
+  let px=0, real=0; const n=el.pts.length, segs=el.closed?n:n-1;
+  for(let i=0;i<segs;i++){ const v=el.vals[i]; if(v>0){ const [a,b]=segPts(el,i); px+=Math.hypot(b.x-a.x,b.y-a.y); real+=v; } }
+  return real>0 ? px/real : null;
+}
+function nearestWall(p,R){
+  let best=null;
+  SK().els.forEach(el=>{ if(el.type!=='poly') return; const n=el.pts.length, segs=el.closed?n:n-1;
+    for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i), r=projSeg(p,a,b); if(r.d<R && (!best||r.d<best.d)) best={el,i,t:Math.max(0.05,Math.min(0.95,r.t)),d:r.d}; } });
+  return best;
+}
+function openingGeom(el,o,ppm){
+  const [a,b]=segPts(el,o.i); if(!b) return null;
+  const len=Math.hypot(b.x-a.x,b.y-a.y)||1, u={x:(b.x-a.x)/len, y:(b.y-a.y)/len};
+  const c={x:a.x+(b.x-a.x)*o.t, y:a.y+(b.y-a.y)*o.t};
+  const half=Math.min(len/2, (o.w||0.9)*(ppm||60)/2);
+  return {c,u,half,nv:inNormal(el,o.i),p1:{x:c.x-u.x*half,y:c.y-u.y*half},p2:{x:c.x+u.x*half,y:c.y+u.y*half}};
+}
+
+/* ---------- Zeichnen per Zeiger ---------- */
 let wallChain=null, lastTap=0;
 cv.addEventListener('pointerdown', e=>{
   const p = pos(e), s=SK();
@@ -546,113 +586,318 @@ cv.addEventListener('pointerdown', e=>{
   else if (skTool==='wall'){
     const now=Date.now(); const a=snap(p);
     if (now-lastTap<300){ wallChain=null; lastTap=0; draw(); return; } lastTap=now;
-    if (!wallChain){ wallChain={id:uid(),type:'poly',pts:[a],vals:[],closed:false}; s.els.push(wallChain); }
+    if (!wallChain){ wallChain={id:uid(),type:'poly',pts:[a],vals:[],closed:false,height:null,name:'',slopes:{},openings:[]}; s.els.push(wallChain); }
     else {
       const st=wallChain.pts[0];
-      if (wallChain.pts.length>2 && Math.hypot(st.x-a.x,st.y-a.y)<16*scale()){ wallChain.closed=true; wallChain.vals.push(null); skSelected={type:'seg',el:wallChain,i:wallChain.pts.length-1}; wallChain=null; }
+      if (wallChain.pts.length>2 && Math.hypot(st.x-a.x,st.y-a.y)<16*scale()){
+        wallChain.closed=true; wallChain.vals.push(null);
+        const n=s.els.filter(x=>x.type==='poly'&&x.closed).length; wallChain.name='Raum '+n;
+        skSelected={type:'seg',el:wallChain,i:0}; wallChain=null;
+        setTool('select'); toast('Raum geschlossen – jetzt Wand 1 messen');
+      }
       else { wallChain.pts.push(a); wallChain.vals.push(null); skSelected={type:'seg',el:wallChain,i:wallChain.pts.length-2}; }
-      showSel();
+      renderPanel();
     }
     save(); draw();
   }
+  else if (skTool==='door' || skTool==='window'){
+    const h = nearestWall(p, 30*scale());
+    if (!h){ toast('Bitte direkt auf eine Raumwand tippen'); return; }
+    const o = skTool==='door' ? {id:uid(),type:'door',i:h.i,t:h.t,w:0.885,h:2.01,swing:false}
+                              : {id:uid(),type:'window',i:h.i,t:h.t,w:1.01,h:1.26,sill:0.9};
+    (h.el.openings ||= []).push(o);
+    setTool('select'); skSelected={type:'open',el:h.el,o}; save(); renderPanel(true); draw();
+    toast((o.type==='door'?'Tür':'Fenster')+' eingesetzt – Breite messen');
+    return;
+  }
   else if (skTool==='text'){
-    // Text-Werkzeug ist einmalig: nach dem Setzen (oder Abbrechen) zurück zu „Auswählen“
     const t=prompt('Notiz');
     setTool('select');
-    if(t){ const el={id:uid(),type:'text',pts:[p],label:t}; s.els.push(el); skSelected={type:'text',el}; save(); showSel(); draw(); }
+    if(t){ const el={id:uid(),type:'text',pts:[p],label:t}; s.els.push(el); skSelected={type:'text',el}; save(); renderPanel(); draw(); }
     return;
   }
   else if (skTool==='select'){
-    skSelected = hitTest(p); showSel(); draw();
-    if (skSelected) drag={mode:'move', start:p, orig:JSON.parse(JSON.stringify(skSelected.el.pts))};
+    skSelected = hitTest(p); renderPanel(skSelected?.type==='room' || skSelected?.type==='open'); draw();
+    if (skSelected?.type==='open') drag={mode:'open', start:p, moved:false};
+    else if (skSelected) drag={mode:'move', start:p, moved:false, orig:JSON.parse(JSON.stringify(skSelected.el.pts))};
   }
   cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', e=>{
   if(!drag) return; const p=pos(e);
   if (drag.mode==='new'){ drag.el.pts[1]=snap(p); }
-  else if (drag.mode==='move'){ const dx=p.x-drag.start.x, dy=p.y-drag.start.y; skSelected.el.pts=drag.orig.map(q=>({x:q.x+dx,y:q.y+dy})); }
+  else {
+    if (!drag.moved && Math.hypot(p.x-drag.start.x,p.y-drag.start.y) < 8*scale()) return;
+    drag.moved=true;
+    if (drag.mode==='open'){ const s=skSelected, [a,b]=segPts(s.el,s.o.i); s.o.t=Math.max(0.05,Math.min(0.95,projSeg(p,a,b).t)); }
+    else { const dx=p.x-drag.start.x, dy=p.y-drag.start.y; skSelected.el.pts=drag.orig.map(q=>({x:q.x+dx,y:q.y+dy})); }
+  }
   draw();
 });
 cv.addEventListener('pointerup', ()=>{
   if (drag?.mode==='new'){
     const [a,b]=drag.el.pts;
     if (Math.hypot(a.x-b.x,a.y-b.y)<10*scale()) SK().els.pop();
-    else { skSelected={type:'line',el:drag.el}; showSel(); }
+    else { skSelected={type:'line',el:drag.el}; renderPanel(); }
   }
   if (drag) save(); drag=null; draw();
 });
-function distSeg(p,a,b){ const l2=sq(b.x-a.x)+sq(b.y-a.y); let t=l2?((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/l2:0; t=Math.max(0,Math.min(1,t)); return Math.hypot(p.x-(a.x+t*(b.x-a.x)),p.y-(a.y+t*(b.y-a.y))); }
 function hitTest(p){
   const R=12*scale(), els=SK().els;
+  for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type!=='poly') continue; const ppm=roomPPM(el);
+    for (const o of el.openings||[]){ const g=openingGeom(el,o,ppm); if(g && Math.hypot(g.c.x-p.x,g.c.y-p.y) < Math.max(18*scale(), g.half)) return {type:'open',el,o}; } }
   for (let k=els.length-1;k>=0;k--){
     const el=els[k];
     if (el.type==='text'){ if(Math.hypot(el.pts[0].x-p.x,el.pts[0].y-p.y)<30*scale()) return {type:'text',el}; }
     else if (el.type==='line'){ if(distSeg(p,el.pts[0],el.pts[1])<R) return {type:'line',el}; }
-    else if (el.type==='poly'){ const n=el.pts.length, segs=el.closed?n:n-1; for(let i=0;i<segs;i++) if(distSeg(p,el.pts[i],el.pts[(i+1)%n])<R) return {type:'seg',el,i}; }
+    else if (el.type==='poly'){ const n=el.pts.length, segs=el.closed?n:n-1; for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i); if(distSeg(p,a,b)<R) return {type:'seg',el,i}; } }
   }
+  for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='poly' && el.closed && inPoly(p,el.pts)) return {type:'room',el}; }
   return null;
 }
-function selVal(){ const s=skSelected; if(!s) return null; return s.type==='seg'? s.el.vals[s.i] : s.el.value; }
-function showSel(){
-  const box=$('#skSelBox'); box.classList.toggle('hidden', !skSelected);
-  if(!skSelected) return;
-  const v=selVal(); $('#skVal').value = v!=null?fromM(v):''; $('#skVal').classList.toggle('hidden', skSelected.type==='text');
-  $('#skLbl').value = skSelected.type==='seg' ? '' : (skSelected.el.label||''); $('#skLbl').classList.toggle('hidden', skSelected.type==='seg');
+
+/* ---------- Bearbeitungsfeld ---------- */
+const numField = (label,key,val) => `<label class="pf"><span>${label}</span><input type="number" step="any" inputmode="decimal" data-k="${key}" value="${val!=null&&!isNaN(val)?fromM(val):''}"><em>${S.unit}</em></label>`;
+function renderPanel(focusFirst){
+  const box=$('#skPanel'), s=skSelected; skFocusEl=null;
+  if(!s){ box.innerHTML=''; box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  let h='';
+  if (s.type==='text') h=`<b>🔤 Notiz</b><label class="pf"><span>Text</span><input data-k="label" value="${esc(s.el.label)}"></label>`;
+  else if (s.type==='line') h=`<b>📐 Maßlinie</b>${numField('Länge','value',s.el.value)}<label class="pf"><span>Bezeichnung</span><input data-k="label" value="${esc(s.el.label||'')}"></label>`;
+  else if (s.type==='seg'){
+    const sl=s.el.slopes?.[s.i];
+    h=`<b>🧱 Wand ${s.i+1}</b> <span class="muted">· ${esc(s.el.name||'Raum')}</span>
+      ${numField('Länge','seg',s.el.vals[s.i])}
+      <label class="pf chk"><input type="checkbox" data-k="slope" ${sl?'checked':''}><span>Dachschräge an dieser Wand</span></label>
+      ${sl? numField('Kniestockhöhe (Wandhöhe bis Schräge)','knee',sl.k)+numField('Tiefe der Schräge (waagerecht, von Wand bis volle Höhe)','depth',sl.d) : ''}
+      <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDoor">🚪 + Tür</button><button class="b sm" data-a="addWin">🪟 + Fenster</button>${s.el.closed?'<button class="b sm" data-a="room">🏠 Raum / Höhe</button>':''}</div>`;
+  }
+  else if (s.type==='room'){
+    const r=roomCalc(s.el);
+    h=`<b>🏠 Raum</b><label class="pf"><span>Name</span><input data-k="name" value="${esc(s.el.name||'')}" placeholder="z. B. Wohnzimmer"></label>
+      ${numField('Raumhöhe (Deckenhöhe)','height',s.el.height)}
+      <p class="muted" style="margin:4px 0">${r.missing.length?'Fehlt noch: '+r.missing.join(', '):'✅ Alle Maße vorhanden – Auswertung unten.'}</p>`;
+  }
+  else if (s.type==='open'){
+    const o=s.o, isW=o.type==='window';
+    h=`<b>${isW?'🪟 Fenster':'🚪 Tür'}</b> <span class="muted">· Wand ${o.i+1}, ${esc(s.el.name||'Raum')}</span>
+      ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}
+      <label class="pf"><span>Position auf der Wand</span><input type="range" min="0.05" max="0.95" step="0.01" data-k="ot" value="${o.t}" style="flex:1"></label>
+      <div class="row"><button class="b sm" data-a="flip">${isW?'In Tür umwandeln':'In Fenster umwandeln'}</button>${!isW?'<button class="b sm" data-a="swing">Anschlag wechseln</button>':''}</div>`;
+  }
+  const delTxt={room:'Raum löschen', seg:'Ganzen Raum löschen', open:'Entfernen'}[s.type] || 'Löschen';
+  h += `<div class="row" style="margin-top:8px"><button class="b sm d" data-a="del">${delTxt}</button><button class="b sm" data-a="close">Fertig</button></div>`;
+  box.innerHTML=h;
+  if (focusFirst) markFocus(box.querySelector('input[type=number]'));
+}
+function markFocus(inp){
+  document.querySelectorAll('#skPanel .pf').forEach(x=>x.classList.remove('tgt'));
+  skFocusEl=inp||null; inp?.closest('.pf')?.classList.add('tgt');
+}
+function applyPanel(inp){
+  const k=inp.dataset.k, s=skSelected; if(!s||!k) return;
+  const v=parseFloat(String(inp.value).replace(',','.')), num = isNaN(v)?null:toM(v);
+  switch(k){
+    case 'label': s.el.label=inp.value; break;
+    case 'value': s.el.value=num; break;
+    case 'seg': s.el.vals[s.i]=num; break;
+    case 'knee': s.el.slopes[s.i].k=num; break;
+    case 'depth': s.el.slopes[s.i].d=num; break;
+    case 'name': s.el.name=inp.value; break;
+    case 'height': s.el.height=num; break;
+    case 'ow': s.o.w=num; break;
+    case 'oh': s.o.h=num; break;
+    case 'sill': s.o.sill=num; break;
+    case 'ot': s.o.t=v; break;
+    default: return;
+  }
+  save(); draw();
+}
+$('#skPanel').addEventListener('focusin', e=>{ if(e.target.type==='number') markFocus(e.target); });
+$('#skPanel').addEventListener('input', e=>{ if(e.target.type!=='checkbox') applyPanel(e.target); });
+$('#skPanel').addEventListener('change', e=>{
+  if (e.target.dataset.k!=='slope') return;
+  const s=skSelected; s.el.slopes ||= {};
+  if (e.target.checked) s.el.slopes[s.i]={k:null,d:null}; else delete s.el.slopes[s.i];
+  save(); renderPanel(); draw();
+  if (e.target.checked) markFocus($('#skPanel [data-k=knee]'));
+});
+$('#skPanel').addEventListener('click', e=>{
+  const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
+  if (a==='addDoor'||a==='addWin'){
+    const o = a==='addDoor' ? {id:uid(),type:'door',i:s.i,t:0.5,w:0.885,h:2.01,swing:false} : {id:uid(),type:'window',i:s.i,t:0.5,w:1.01,h:1.26,sill:0.9};
+    (s.el.openings ||= []).push(o); skSelected={type:'open',el:s.el,o}; save(); renderPanel(true); draw(); return;
+  }
+  if (a==='room'){ skSelected={type:'room',el:s.el}; renderPanel(true); draw(); return; }
+  if (a==='flip'){ const o=s.o; o.type = o.type==='door'?'window':'door'; if(o.type==='window'&&o.sill==null) o.sill=0.9; save(); renderPanel(); draw(); return; }
+  if (a==='swing'){ s.o.swing=!s.o.swing; save(); draw(); return; }
+  if (a==='close'){ skSelected=null; renderPanel(); draw(); return; }
+  if (a==='del'){
+    if (s.type==='open') s.el.openings=s.el.openings.filter(o=>o!==s.o);
+    else { if ((s.type==='room'||s.type==='seg') && !confirm('Ganzen Raum „'+(s.el.name||'Raum')+'“ löschen?')) return; SK().els=SK().els.filter(x=>x!==s.el); }
+    skSelected=null; save(); renderPanel(); draw();
+  }
+});
+/* Lasermessung in der Skizze */
+function skHandleMeasurement(m){
+  if (skFocusEl && document.body.contains(skFocusEl)){
+    const inp=skFocusEl; inp.value=fromM(m); applyPanel(inp); toast('Übernommen: '+fmt(m));
+    const list=[...document.querySelectorAll('#skPanel input[type=number]')], nx=list[list.indexOf(inp)+1];
+    markFocus(nx||null); return true;
+  }
+  if (skSelected && (skSelected.type==='seg'||skSelected.type==='line')){ assignToSelected(m); return true; }
+  return false;
 }
 function assignToSelected(m){
   const s=skSelected; if(s.type==='seg') s.el.vals[s.i]=m; else s.el.value=m;
-  // beim Wandzug automatisch zur nächsten unbemaßten Wand springen
-  if (s.type==='seg'){ const nx=s.el.vals.findIndex(v=>v==null); if(nx>=0) s.i=nx; }
-  save(); showSel(); draw(); toast('Zugewiesen: '+fmt(m));
+  toast('Zugewiesen: '+fmt(m));
+  if (s.type==='seg'){
+    const nx=s.el.vals.findIndex(v=>v==null);
+    if (nx>=0) s.i=nx;
+    else if (s.el.closed && s.el.height==null){ skSelected={type:'room',el:s.el}; save(); renderPanel(true); draw(); toast('Alle Wände gemessen – jetzt Raumhöhe messen'); return; }
+  }
+  save(); renderPanel(); draw();
 }
-$('#skApply').onclick = ()=>{
-  if(!skSelected) return; const v=parseFloat($('#skVal').value);
-  if (skSelected.type==='seg') skSelected.el.vals[skSelected.i] = isNaN(v)?null:toM(v);
-  else { if(skSelected.type==='line') skSelected.el.value = isNaN(v)?null:toM(v); skSelected.el.label=$('#skLbl').value; }
-  save(); draw();
-};
-$('#skDelEl').onclick = ()=>{ const s=SK(); s.els=s.els.filter(e=>e!==skSelected.el); skSelected=null; save(); showSel(); draw(); };
 
-/* Polygonfläche: aus Wandlängen, wenn alle bemaßt (Form aus Skizze, maßstäblich über Ausgleich) */
+/* ---------- Raumberechnung ---------- */
 function polyArea(el){
   if(!el.closed || el.vals.some(v=>v==null)) return null;
-  // Maßstab je Wand = echte Länge / Pixellänge; Fläche über gemittelten Maßstab
+  // Form aus der Skizze, Maßstab aus den gemessenen Wandlängen (gemittelt)
   const n=el.pts.length; let sum=0, px=0, real=0;
   for(let i=0;i<n;i++){ const a=el.pts[i], b=el.pts[(i+1)%n]; px+=Math.hypot(b.x-a.x,b.y-a.y); real+=el.vals[i]; sum+=a.x*b.y-b.x*a.y; }
   const k=real/px; return Math.abs(sum)/2*k*k;
 }
+function roomCalc(el){
+  const n=el.pts.length, H=el.height, missing=[];
+  el.vals.forEach((v,i)=>{ if(v==null) missing.push('Wand '+(i+1)); });
+  if (H==null) missing.push('Raumhöhe');
+  const slopes=el.slopes||{}, ops=el.openings||[];
+  Object.entries(slopes).forEach(([i,s])=>{ if(s.k==null) missing.push('Kniestock Wand '+(+i+1)); if(s.d==null) missing.push('Schrägentiefe Wand '+(+i+1)); });
+  ops.forEach(o=>{ if(o.w==null||o.h==null) missing.push((o.type==='door'?'Tür':'Fenster')+' in Wand '+(o.i+1)); });
+  const r={A:polyArea(el), P:el.vals.every(v=>v!=null)?el.vals.reduce((a,b)=>a+b,0):null, H, missing,
+           doors:ops.filter(o=>o.type==='door').length, windows:ops.filter(o=>o.type==='window').length,
+           openArea:ops.reduce((a,o)=>a+(o.w||0)*(o.h||0),0), hasSlope:Object.keys(slopes).length>0};
+  if (H==null || r.P==null) return r;
+  let wall=0, slopeArea=0, volRed=0, wfRed=0, proj=0, ok=true;
+  for (let i=0;i<n;i++){
+    const L=el.vals[i], s=slopes[i];
+    if (!s){ wall+=L*H; continue; }
+    if (s.k==null||s.d==null){ ok=false; continue; }
+    const k=Math.min(s.k,H), d=s.d, dh=H-k;
+    wall+=L*k; slopeArea+=L*Math.hypot(d,dh); volRed+=L*d*dh/2; proj+=L*d;
+    // Wohnfläche: Bereiche < 1 m Höhe zählen nicht, 1–2 m zur Hälfte
+    if (dh>0){ const x1=Math.max(0,Math.min(d,(1-k)/dh*d)), x2=Math.max(0,Math.min(d,(2-k)/dh*d)); wfRed+=L*(x1+0.5*(x2-x1)); }
+  }
+  if (!ok) return r;
+  r.wallGross=wall; r.wallNet=wall-r.openArea; r.slopeArea=slopeArea;
+  if (r.A!=null){
+    r.ceiling=Math.max(0,r.A-proj); r.V=r.A*H-volRed;
+    r.living = H>=2 ? Math.max(0,r.A-wfRed) : H>=1 ? r.A/2 : 0;
+  }
+  return r;
+}
+function roomRows(r){
+  const rows=[['Grundfläche',r.A,'area']];
+  if (r.living!=null && (r.hasSlope||r.H<2)) rows.push(['Wohnfläche (nach Höhe gewichtet, Näherung)',r.living,'area']);
+  rows.push(['Raumhöhe',r.H,'len'],['Umfang',r.P,'len'],['Volumen',r.V,'vol'],['Wandfläche brutto',r.wallGross,'area']);
+  if (r.doors||r.windows) rows.push([`Öffnungen (${r.doors} Tür${r.doors===1?'':'en'}, ${r.windows} Fenster)`,r.openArea,'area']);
+  rows.push(['Wandfläche netto (zum Streichen/Tapezieren)',r.wallNet,'area'],['Deckenfläche (waagerecht)',r.ceiling,'area']);
+  if (r.hasSlope) rows.push(['Dachschrägenfläche',r.slopeArea,'area']);
+  return rows;
+}
+let roomsHtml='';
+function renderRooms(){
+  const rooms=SK().els.filter(e=>e.type==='poly'&&e.closed);
+  let h='';
+  if (rooms.length){
+    let tot=0;
+    h = rooms.map(el=>{ const r=roomCalc(el); if(r.A!=null) tot+=r.living ?? r.A;
+      return `<div class="room"><div class="row" style="justify-content:space-between"><b>🏠 ${esc(el.name||'Raum')}</b><button class="b sm" data-save="${el.id}">Ins Protokoll</button></div>
+        <table>${roomRows(r).map(([n,v,k])=>`<tr><td>${n}</td><td class="v">${v==null?'<span class="muted">–</span>':fmt(v,k)}</td></tr>`).join('')}</table>
+        ${r.missing.length?`<p class="muted">Fehlt: ${r.missing.join(', ')}</p>`:''}</div>`; }).join('');
+    if (rooms.length>1) h+=`<p><b>Gesamt (Wohn-/Grundfläche): ${fmt(tot,'area')}</b></p>`;
+  }
+  if (h!==roomsHtml){ $('#skRooms').innerHTML=h; roomsHtml=h; }
+}
+$('#skRooms').addEventListener('click', e=>{
+  const id=e.target.dataset.save; if(!id) return;
+  const el=SK().els.find(x=>x.id===id), r=roomCalc(el); let n=0;
+  roomRows(r).forEach(([name,v,k])=>{ if(v!=null){ addItem({label:(el.name||'Raum')+' – '+name, value:v, kind:k}); n++; } });
+  toast(n+' Werte ins Protokoll übernommen');
+});
+
+/* ---------- Darstellung ---------- */
 function draw(){
   const s=SK(); ctx.clearRect(0,0,cv.width,cv.height);
   const finish=()=>{
     const sc=Math.max(1, cv.width/900);
     if(!s.bg){ ctx.strokeStyle='#eef0ee'; ctx.lineWidth=1; for(let x=0;x<cv.width;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,cv.height);ctx.stroke()} for(let y=0;y<cv.height;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(cv.width,y);ctx.stroke()} }
-    const areas=[];
     s.els.forEach(el=>{
       if (el.type==='line') dimLine(el.pts[0],el.pts[1],el.value,el.label,skSelected?.el===el,sc);
-      else if (el.type==='poly'){
-        const n=el.pts.length;
-        if (el.closed){ ctx.beginPath(); el.pts.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y)); ctx.closePath(); ctx.fillStyle='rgba(15,122,92,.08)'; ctx.fill(); }
-        const segs=el.closed?n:n-1;
-        for(let i=0;i<segs;i++) dimLine(el.pts[i],el.pts[(i+1)%n],el.vals[i],'',skSelected?.el===el&&skSelected.i===i,sc,true);
-        el.pts.forEach(q=>{ctx.fillStyle='#1d2321';ctx.beginPath();ctx.arc(q.x,q.y,4*sc,0,7);ctx.fill()});
-        const A=polyArea(el);
-        if (A!=null){ const c=el.pts.reduce((a,q)=>({x:a.x+q.x/n,y:a.y+q.y/n}),{x:0,y:0}); label(c.x,c.y,fmt(A,'area'),'#0f7a5c',sc*1.2); areas.push(A); }
-      }
+      else if (el.type==='poly') drawRoom(el,sc);
       else if (el.type==='text') label(el.pts[0].x,el.pts[0].y,el.label,skSelected?.el===el?'#e67e22':'#1d2321',sc);
     });
-    $('#skArea').textContent = areas.length ? 'Geschlossene Räume: '+areas.map(a=>fmt(a,'area')).join(' + ')+(areas.length>1?' = '+fmt(areas.reduce((a,b)=>a+b),'area'):'') : '';
+    renderRooms();
   };
   if (s.bg){ let im=imgCache[s.id]; if(!im){ im=new Image(); im.onload=()=>draw(); im.src=s.bg; imgCache[s.id]=im; } if(im.complete){ ctx.drawImage(im,0,0,cv.width,cv.height); finish(); } }
   else finish();
 }
-function dimLine(a,b,val,lbl,sel,sc,wall){
+function drawRoom(el,sc){
+  const n=el.pts.length, segs=el.closed?n:n-1, ppm=roomPPM(el), roomSel=skSelected?.el===el && skSelected.type==='room';
+  if (el.closed){ ctx.beginPath(); el.pts.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y)); ctx.closePath(); ctx.fillStyle=roomSel?'rgba(230,126,34,.14)':'rgba(15,122,92,.08)'; ctx.fill(); }
+  // Dachschrägen: gestrichelte Linie dort, wo die volle Raumhöhe erreicht ist, dazwischen Schraffur
+  Object.entries(el.slopes||{}).forEach(([i,sl])=>{
+    i=+i; if(i>=segs) return; const [a,b]=segPts(el,i), nv=inNormal(el,i), off=(sl.d!=null&&ppm)? sl.d*ppm : 30*sc, len=Math.hypot(b.x-a.x,b.y-a.y);
+    ctx.save(); ctx.strokeStyle='rgba(142,90,43,.45)'; ctx.lineWidth=1*sc;
+    for(let u=8*sc; u<len; u+=14*sc){ const px=a.x+(b.x-a.x)*u/len, py=a.y+(b.y-a.y)*u/len; ctx.beginPath(); ctx.moveTo(px+nv.x*4*sc,py+nv.y*4*sc); ctx.lineTo(px+nv.x*off,py+nv.y*off); ctx.stroke(); }
+    ctx.strokeStyle='#8e5a2b'; ctx.lineWidth=2*sc; ctx.setLineDash([9*sc,6*sc]);
+    ctx.beginPath(); ctx.moveTo(a.x+nv.x*off,a.y+nv.y*off); ctx.lineTo(b.x+nv.x*off,b.y+nv.y*off); ctx.stroke(); ctx.restore();
+    label((a.x+b.x)/2+nv.x*Math.max(off/2,22*sc),(a.y+b.y)/2+nv.y*Math.max(off/2,22*sc),'Schräge'+(sl.k!=null?' · Kniestock '+fmt(sl.k):''),'#8e5a2b',sc*0.8);
+  });
+  // Wandmaße außen an die Wand, damit sie nicht mit Türen/Fenstern/Raumdaten kollidieren
+  for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i), nv=el.closed?inNormal(el,i):{x:0,y:0}; dimLine(a,b,el.vals[i],'',skSelected?.el===el&&skSelected.type==='seg'&&skSelected.i===i,sc,true,el.closed?{x:-nv.x,y:-nv.y}:null); }
+  (el.openings||[]).forEach(o=>drawOpening(el,o,ppm,sc));
+  el.pts.forEach(q=>{ctx.fillStyle='#1d2321';ctx.beginPath();ctx.arc(q.x,q.y,4*sc,0,7);ctx.fill()});
+  if (el.closed){
+    const c=el.pts.reduce((a,q)=>({x:a.x+q.x/n,y:a.y+q.y/n}),{x:0,y:0}), r=roomCalc(el);
+    label(c.x,c.y-14*sc,(el.name||'Raum')+(r.A!=null?' · '+fmt(r.living!=null&&r.hasSlope?r.living:r.A,'area'):''),'#0f7a5c',sc*1.1);
+    label(c.x,c.y+14*sc,'H '+(el.height!=null?fmt(el.height):'?'),el.height!=null?'#0f7a5c':'#c0392b',sc*0.9);
+  }
+}
+function drawOpening(el,o,ppm,sc){
+  const g=openingGeom(el,o,ppm); if(!g) return;
+  const sel=skSelected?.o===o, col=sel?'#e67e22':(o.type==='door'?'#6b4f2a':'#2471a3'), {p1,p2,nv,half,c}=g;
+  const ln=(a,b)=>{ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();};
+  ctx.save(); ctx.lineCap='butt';
+  ctx.strokeStyle='#fff'; ctx.lineWidth=7*sc; ln(p1,p2);                       // Wandöffnung
+  ctx.strokeStyle=col; ctx.lineWidth=2*sc;
+  [p1,p2].forEach(p=>ln({x:p.x-nv.x*6*sc,y:p.y-nv.y*6*sc},{x:p.x+nv.x*6*sc,y:p.y+nv.y*6*sc}));  // Laibungen
+  if (o.type==='window'){
+    [-3,0,3].forEach(d=>ln({x:p1.x+nv.x*d*sc,y:p1.y+nv.y*d*sc},{x:p2.x+nv.x*d*sc,y:p2.y+nv.y*d*sc}));
+  } else {
+    const hinge=o.swing?p2:p1, other=o.swing?p1:p2, r=2*half, tip={x:hinge.x+nv.x*r,y:hinge.y+nv.y*r};
+    ln(hinge,tip);
+    const a0=Math.atan2(nv.y,nv.x), a1=Math.atan2(other.y-hinge.y,other.x-hinge.x); let d=a1-a0; while(d>Math.PI) d-=2*Math.PI; while(d<-Math.PI) d+=2*Math.PI;
+    ctx.lineWidth=1.2*sc; ctx.setLineDash([4*sc,3*sc]); ctx.beginPath(); ctx.arc(hinge.x,hinge.y,r,a0,a0+d,d<0); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.restore();
+  const f=v=>v==null?'?':(v*UNITS[S.unit].f).toLocaleString('de-DE',{maximumFractionDigits:UNITS[S.unit].d});
+  const t=(o.type==='door'?'T ':'F ')+f(o.w)+'×'+f(o.h)+(o.type==='window'&&o.sill!=null?' · Br '+f(o.sill):'');
+  // Abstand so wählen, dass die Beschriftung komplett im Raum liegt (abhängig von Textbreite und Wandrichtung)
+  ctx.font=`600 ${15*sc*0.75}px system-ui,sans-serif`; const tw=ctx.measureText(t).width/2+8*sc, th=11*sc;
+  const off=(o.type==='door'?2*half:6*sc) + Math.abs(nv.x)*tw + Math.abs(nv.y)*th + 8*sc;
+  label(c.x+nv.x*off, c.y+nv.y*off, t, col, sc*0.75);
+}
+function dimLine(a,b,val,lbl,sel,sc,wall,out){
   const col = sel ? '#e67e22' : (val==null ? '#c0392b' : '#0f7a5c');
   ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=(wall?4:3)*sc;
   ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
   if(!wall){ const ang=Math.atan2(b.y-a.y,b.x-a.x), L=12*sc; [[a,ang],[b,ang+Math.PI]].forEach(([p,an])=>{ ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x+L*Math.cos(an+.4),p.y+L*Math.sin(an+.4)); ctx.lineTo(p.x+L*Math.cos(an-.4),p.y+L*Math.sin(an-.4)); ctx.closePath(); ctx.fill(); }); }
   const t = (lbl?lbl+': ':'') + (val==null?'?':fmt(val));
-  label((a.x+b.x)/2,(a.y+b.y)/2,t,col,sc);
+  let ox=0, oy=0;
+  if (out){ ctx.font=`600 ${15*sc}px system-ui,sans-serif`; const off=Math.abs(out.x)*(ctx.measureText(t).width/2+6*sc)+Math.abs(out.y)*11*sc+10*sc; ox=out.x*off; oy=out.y*off; }
+  label((a.x+b.x)/2+ox,(a.y+b.y)/2+oy,t,col,sc);
 }
 function label(x,y,t,col,sc){
   ctx.font=`600 ${15*sc}px system-ui,sans-serif`; const w=ctx.measureText(t).width+12*sc, h=22*sc;
