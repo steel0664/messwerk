@@ -94,7 +94,7 @@
     <div class="row" style="margin-top:10px">
       <input id="manVal" type="number" step="any" placeholder="Wert manuell" style="width:150px">
       <button class="b p" id="manAdd">Hinzufügen</button>
-      <button class="b" id="trigBtn" title="Sendet Mess-Befehl ans Gerät (experimentell)">🔴 Messung auslösen</button>
+      <button class="b" id="trigBtn" title="1. Tipp: Laser an · 2. Tipp: messen">🔴 Laser / Messen</button>
       <button class="b" id="simBtn" title="Zufälligen Messwert erzeugen (Test ohne Gerät)">🎲 Simulieren</button>
     </div>
     <p class="muted" style="margin:8px 0 0">Neue Messungen landen automatisch in der Liste. Ist im Rechner oder in der Skizze ein Feld aktiv, wird der Wert dort direkt eingetragen.</p>
@@ -266,7 +266,11 @@ const customSvcs = () => (localStorage.getItem('messwerk-svcs')||'').split(/[\s,
   .map(x=>x.length===4?`0000${x}-0000-1000-8000-00805f9b34fb`:x.length===8?`${x}-0000-1000-8000-00805f9b34fb`:x);
 const KNOWN_SVCS = () => [...new Set([SVC_FDE8, SVC_A, SVC_MT, ...GUESS_SVCS, ...customSvcs(), 'battery_service', 'device_information'])];
 const CMD_AUTOSYNC = [0xC0,0x55,0x02,0x01,0x00,0x1A];
-const CMD_MEASURE  = [0xC0,0x40,0x00,0xEE];
+const CMD_SYNCCFG  = [0xC0,0x55,0x02,0xE1,0x00,0xF6];
+// Fernauslösung – aus Bluetooth-Mitschnitt von MeasureOn mit GLM 100-36 CG ermittelt:
+// 1. Befehl schaltet den Laser ein, 2. Befehl misst. Gerät quittiert mit "00 00 82".
+const CMD_MEASURE  = [0xC0,0x56,0x01,0x00,0x1E];
+const CMD_MEASURE_OLD = [0xC0,0x40,0x00,0xEE];   // ältere GLM-Modelle
 let bt = {dev:null, chars:[], writeCh:null};
 let recent = [];      // zuletzt empfangene Pakete (für Lernmodus)
 let learn = null;     // {target:Meter, start:Zeit}
@@ -298,7 +302,8 @@ async function btConnect(){
         if ((pr.write||pr.writeWithoutResponse) && (ch.uuid===CHR_A || (!bt.writeCh && svc.uuid!=='0000180f-0000-1000-8000-00805f9b34fb'))) bt.writeCh = ch;
       }
     }
-    if (bt.writeCh?.uuid===CHR_A) await btWrite(CMD_AUTOSYNC);
+    // Startsequenz wie MeasureOn: Auto-Sync einschalten, Sync-Einstellungen setzen
+    if (bt.writeCh?.uuid.startsWith('02a6c0d')){ await btWrite(CMD_AUTOSYNC); await btWrite(CMD_SYNCCFG); }
     if (!bt.chars.length) log('⚠️ Keine Characteristic mit Benachrichtigungen gefunden. → Service-UUID des Messkanals mit „nRF Connect“ ermitteln und unten eintragen.');
     setBt(true, dev.name);
     toast('Verbunden: '+dev.name+(getProfile()?' (angelerntes Profil aktiv)':''));
@@ -418,13 +423,10 @@ $('#manVal').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#manAdd').c
 $('#simBtn').onclick = ()=> onMeasurement(+(0.3+Math.random()*7).toFixed(3), 'Simulation');
 $('#trigBtn').onclick = async ()=>{
   if(!bt.writeCh) return toast('Kein Gerät verbunden');
-  // Fernauslösung ist für dieses Modell nicht dokumentiert → Varianten nacheinander probieren
-  const variants = [CMD_MEASURE, [...CMD_MEASURE, ...new Array(16).fill(0)], frame(0x40,[0]), frame(0x40,[0x01])];
-  for (const v of variants){ if (await btWrite(v)) { toast('Befehl gesendet'); return; } }
-  toast('Fernauslösung wird von diesem Gerät nicht unterstützt – Knopf ausgeblendet');
-  localStorage.setItem('messwerk-notrig', bt.dev?.name||'1'); $('#trigBtn').classList.add('hidden');
+  if (await btWrite(CMD_MEASURE) || await btWrite(CMD_MEASURE_OLD)) return;
+  toast('Fernauslösung wird von diesem Gerät nicht unterstützt');
 };
-if (localStorage.getItem('messwerk-notrig')) $('#trigBtn').classList.add('hidden');
+localStorage.removeItem('messwerk-notrig');   // alte Ausblendung aus früherer Version aufheben
 $('#clearBtn').onclick = ()=>{ if(confirm('Alle Einträge dieses Projekts löschen?')){ P().items=[]; save(); renderList(); } };
 $('#csvBtn').onclick = ()=>{
   const rows=[['Nr','Bezeichnung','Wert','Einheit','Wert (SI)','Zeit']];
@@ -1011,7 +1013,7 @@ $('#btBtn').onclick = btConnect;
 function refreshAll(){ $('#unitSel').value=S.unit; renderList(); if(activeTab==='calc') renderCalc(); if(activeTab==='sketch') renderSkSel(); renderProjects(); }
 
 $('#learnBtn').onclick = startLearn;
-$('#profDel').onclick = ()=>{ localStorage.removeItem('messwerk-notrig'); $('#trigBtn').classList.remove('hidden'); localStorage.removeItem('messwerk-bt'); renderBtProfile(); toast('Profil gelöscht'); };
+$('#profDel').onclick = ()=>{ localStorage.removeItem('messwerk-bt'); renderBtProfile(); toast('Profil gelöscht'); };
 $('#logCopy').onclick = ()=> navigator.clipboard.writeText($('#log').textContent).then(()=>toast('Log kopiert'),()=>toast('Kopieren nicht möglich'));
 $('#svcIn').value = localStorage.getItem('messwerk-svcs')||'';
 $('#svcSave').onclick = ()=>{ localStorage.setItem('messwerk-svcs', $('#svcIn').value.trim()); const n=customSvcs().length; toast(n? n+' UUID(s) gespeichert – jetzt neu verbinden' : 'Keine gültige UUID erkannt'); if(bt.dev?.gatt?.connected) bt.dev.gatt.disconnect(); };
