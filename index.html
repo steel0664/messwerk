@@ -519,15 +519,16 @@ $('#skPhoto').onchange = e=>{
     p.sketches.push(s); p.curSketch=s.id; save(); renderSkSel(); URL.revokeObjectURL(img.src);
   }; img.src=URL.createObjectURL(f); e.target.value='';
 };
-$('#skTools').addEventListener('click', e=>{
-  const t=e.target.dataset.tool; if(!t) return;
+$('#skTools').addEventListener('click', e=>{ const t=e.target.dataset.tool; if(t) setTool(t); });
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && activeTab==='sketch') setTool('select'); });
+function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
   $('#skHint').textContent = {line:'Linie ziehen → wird ausgewählt → nächste Lasermessung wird zugewiesen.',
     wall:'Wandzug: nacheinander Eckpunkte antippen. Auf den Startpunkt tippen schließt den Raum (Fläche wird berechnet). Doppeltipp beendet.',
-    text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen.', select:'Element antippen zum Bearbeiten, ziehen zum Verschieben.'}[t];
+    text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.', select:'Element antippen zum Bearbeiten, ziehen zum Verschieben.'}[t];
   draw();
-});
+}
 $('#skUndo').onclick = ()=>{ SK().els.pop(); skSelected=null; wallChain=null; save(); showSel(); draw(); };
 $('#skPng').onclick = ()=>{ const sel=skSelected; skSelected=null; draw(); download(cv.toDataURL('image/png'), SK().name+'.png'); skSelected=sel; draw(); };
 
@@ -554,7 +555,13 @@ cv.addEventListener('pointerdown', e=>{
     }
     save(); draw();
   }
-  else if (skTool==='text'){ const t=prompt('Notiz'); if(t){ s.els.push({id:uid(),type:'text',pts:[p],label:t}); save(); draw(); } }
+  else if (skTool==='text'){
+    // Text-Werkzeug ist einmalig: nach dem Setzen (oder Abbrechen) zurück zu „Auswählen“
+    const t=prompt('Notiz');
+    setTool('select');
+    if(t){ const el={id:uid(),type:'text',pts:[p],label:t}; s.els.push(el); skSelected={type:'text',el}; save(); showSel(); draw(); }
+    return;
+  }
   else if (skTool==='select'){
     skSelected = hitTest(p); showSel(); draw();
     if (skSelected) drag={mode:'move', start:p, orig:JSON.parse(JSON.stringify(skSelected.el.pts))};
