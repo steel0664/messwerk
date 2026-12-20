@@ -59,6 +59,9 @@
   .pf.tgt{border-color:var(--acc);background:var(--acc2)}
   .room{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:10px}
   .room td{padding:5px 6px}
+  .room details{margin-top:8px} .room summary{cursor:pointer;padding:4px 0}
+  .wtab{width:100%;border-collapse:collapse;font-size:13px} .wtab th{text-align:right;font-weight:600;color:var(--muted);padding:3px 4px} .wtab th:first-child{text-align:left}
+  .wtab td{padding:4px;border-top:1px solid var(--line)} .wtab td.v{text-align:right} .wtab td:last-child{width:1%} .wtab .b{padding:3px 6px;min-width:0} .wtab .muted{font-size:11px}
   #v3d{position:fixed;inset:0;z-index:20;background:#1d2321;display:flex;flex-direction:column}
   #v3host{flex:1;position:relative;overflow:hidden} #v3host canvas{display:block;border:0;border-radius:0}
   .v3bar{display:flex;gap:6px;align-items:center;padding:10px;color:#fff;flex-wrap:wrap}
@@ -818,6 +821,7 @@ function renderPanel(focusFirst){
       ${sl? numField('Kniestockhöhe (Wandhöhe bis Schräge)','knee',sl.k)+numField('Tiefe der Schräge (waagerecht, von Wand bis volle Höhe)','depth',sl.d) : ''}
       <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDoor">🚪 + Tür</button><button class="b sm" data-a="addWin">🪟 + Fenster</button>${s.el.closed?'<button class="b sm" data-a="room">🏠 Raum / Höhe</button>':''}</div>
       <div class="row" style="margin-top:4px"><button class="b sm p" data-a="wall">📐 Wandansicht (Höhen &amp; Schrägen zeichnen)</button></div>
+      ${(()=>{ const w=wallAreas(s.el)[s.i]; return w&&w.gross!=null ? `<p style="margin:6px 0 2px">Wandfläche brutto <b>${fmt(w.gross,'area')}</b>${w.oa>0?` · Öffnungen ${fmt(w.oa,'area')} · netto <b>${fmt(w.net,'area')}</b>`:''}</p>` : ''; })()}
       ${s.el.prof?.[s.i]?'<p class="muted" style="margin:4px 0">✏️ Diese Wand hat eine eigene Form aus der Wandansicht.</p>':''}`;
   }
   else if (s.type==='room'){
@@ -1087,6 +1091,17 @@ function roomRows(r){
   if (r.hasSlope) rows.push(['Dachschrägenfläche',r.slopeArea,'area']);
   return rows;
 }
+function wallAreas(el){   // je Wand: brutto (Wandform), Öffnungen, netto – null wenn Länge oder Höhe fehlt
+  return Array.from({length:wallSegs(el)},(_,i)=>{
+    const ops=(el.openings||[]).filter(o=>o.i===i), oa=ops.reduce((a,o)=>a+(o.w||0)*(o.h||0),0);
+    const ok = el.vals[i]>0 && (el.height!=null || el.prof?.[i]);
+    const gross = ok ? profArea(wallProfile(el,i)) : null;
+    return {i, L:el.vals[i], gross, oa, net: gross!=null ? Math.max(0,gross-oa) : null,
+            doors:ops.filter(o=>o.type==='door').length, windows:ops.filter(o=>o.type==='window').length};
+  });
+}
+const opsTxt = w => [w.doors?w.doors+' Tür'+(w.doors>1?'en':''):'', w.windows?w.windows+' Fenster':''].filter(Boolean).join(', ');
+const wallsOpen=new Set();
 let roomsHtml='';
 function renderRooms(){
   const rooms=SK().els.filter(e=>e.type==='poly'&&e.closed);
@@ -1096,15 +1111,26 @@ function renderRooms(){
     h = rooms.map(el=>{ const r=roomCalc(el); if(r.A!=null) tot+=r.living ?? r.A;
       return `<div class="room"><div class="row" style="justify-content:space-between"><b>🏠 ${esc(el.name||'Raum')}</b><button class="b sm" data-save="${el.id}">Ins Protokoll</button></div>
         <table>${roomRows(r).map(([n,v,k])=>`<tr><td>${n}</td><td class="v">${v==null?'<span class="muted">–</span>':fmt(v,k)}</td></tr>`).join('')}</table>
-        ${r.missing.length?`<p class="muted">Fehlt: ${r.missing.join(', ')}</p>`:''}</div>`; }).join('');
+        ${r.missing.length?`<p class="muted">Fehlt: ${r.missing.join(', ')}</p>`:''}
+        <details data-walls="${el.id}" ${wallsOpen.has(el.id)?'open':''}><summary><b>🧱 Wände einzeln (brutto / netto)</b></summary>
+          <table class="wtab"><tr><th>Wand</th><th>Länge</th><th>brutto</th><th>Öffn.</th><th>netto</th><th></th></tr>
+          ${wallAreas(el).map(w=>`<tr><td>${w.i+1}</td><td class="v">${w.L>0?fmt(w.L):'–'}</td><td class="v">${w.gross!=null?fmt(w.gross,'area'):'–'}</td>
+            <td class="v">${w.oa>0?fmt(w.oa,'area')+`<div class="muted">${opsTxt(w)}</div>`:'–'}</td><td class="v"><b>${w.net!=null?fmt(w.net,'area'):'–'}</b></td>
+            <td><button class="b sm" data-wall="${el.id}:${w.i}" title="Wandansicht öffnen">📐</button></td></tr>`).join('')}
+          </table></details></div>`; }).join('');
     if (rooms.length>1) h+=`<p><b>Gesamt (Wohn-/Grundfläche): ${fmt(tot,'area')}</b></p>`;
   }
   if (h!==roomsHtml){ $('#skRooms').innerHTML=h; roomsHtml=h; }
 }
+$('#skRooms').addEventListener('toggle', e=>{ const id=e.target.dataset?.walls; if(!id) return; e.target.open?wallsOpen.add(id):wallsOpen.delete(id); }, true);
 $('#skRooms').addEventListener('click', e=>{
+  const wb=e.target.closest('[data-wall]'); if (wb){ const [id,i]=wb.dataset.wall.split(':'), el=SK().els.find(x=>x.id===id); if(el) openWall(el,+i); return; }
   const id=e.target.dataset.save; if(!id) return;
   const el=SK().els.find(x=>x.id===id), r=roomCalc(el); let n=0;
   roomRows(r).forEach(([name,v,k])=>{ if(v!=null){ addItem({label:(el.name||'Raum')+' – '+name, value:v, kind:k}); n++; } });
+  wallAreas(el).forEach(w=>{ if(w.gross==null) return;
+    if (w.oa>0){ addItem({label:`${el.name||'Raum'} – Wand ${w.i+1} brutto`, value:w.gross, kind:'area'}); addItem({label:`${el.name||'Raum'} – Wand ${w.i+1} netto (ohne ${opsTxt(w)})`, value:w.net, kind:'area'}); n+=2; }
+    else { addItem({label:`${el.name||'Raum'} – Wand ${w.i+1} Fläche`, value:w.gross, kind:'area'}); n++; } });
   toast(n+' Werte ins Protokoll übernommen');
 });
 
