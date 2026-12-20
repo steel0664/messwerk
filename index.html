@@ -63,7 +63,9 @@
   .wtab{width:100%;border-collapse:collapse;font-size:13px} .wtab th{text-align:right;font-weight:600;color:var(--muted);padding:3px 4px} .wtab th:first-child{text-align:left}
   .wtab td{padding:4px;border-top:1px solid var(--line)} .wtab td.v{text-align:right} .wtab td:last-child{width:1%} .wtab .b{padding:3px 6px;min-width:0} .wtab .muted{font-size:11px}
   #v3d{position:fixed;inset:0;z-index:20;background:#1d2321;display:flex;flex-direction:column}
-  #v3host{flex:1;position:relative;overflow:hidden} #v3host canvas{display:block;border:0;border-radius:0}
+  #v3host{flex:1;position:relative;overflow:hidden;min-height:0}
+  #v3d{touch-action:none} #wv{touch-action:pan-y}
+  .ovx{position:absolute;top:10px;right:10px;z-index:2;width:44px;height:44px;border-radius:50%;padding:0;font-size:20px;background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.25)} #v3host canvas{display:block;border:0;border-radius:0}
   .v3bar{display:flex;gap:6px;align-items:center;padding:10px;color:#fff;flex-wrap:wrap}
   .v3hint{color:#aab4b0;margin:0;padding:6px 10px;font-size:12px}
   #wv{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;display:flex;flex-direction:column}
@@ -217,7 +219,7 @@
 <div id="v3d" class="hidden">
   <div class="v3bar"><b>🧊 3D-Ansicht</b><span style="flex:1"></span>
     <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3fit">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
-  <div id="v3host"></div>
+  <div id="v3host"><button class="b ovx" id="v3x" title="3D-Ansicht schließen">✕</button></div>
   <p class="v3hint">Ein Finger ziehen = drehen · zwei Finger = zoomen/verschieben · Maus: links drehen, Rad zoomen, rechts verschieben</p>
 </div>
 <div id="wv" class="hidden">
@@ -1269,6 +1271,18 @@ function label(x,y,t,col,sc){
   ctx.fillStyle=col; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(t,x,y+1);
 }
 
+/* ================= Vollbild-Ansichten: Zurück-Taste schließt sie, Seitenzoom wird zurückgesetzt ================= */
+const vpMeta=document.querySelector('meta[name=viewport]'), vpOrig=vpMeta.content;
+function overlayOpened(){
+  vpMeta.content=vpOrig+', maximum-scale=1';           // vergrößerte Seite zurücksetzen, sonst sind Knöpfe außerhalb des Bildschirms
+  if (history.state?.ov!==1) history.pushState({ov:1},'');
+}
+function overlayClosed(){
+  vpMeta.content=vpOrig;
+  if (history.state?.ov===1) history.back();
+}
+addEventListener('popstate', ()=>{ if (v3?.run) close3D(true); if (wv) closeWall(true); });
+
 /* ================= 3D-Ansicht (three.js, wird erst bei Bedarf geladen) ================= */
 let v3=null;
 async function open3D(){
@@ -1278,7 +1292,7 @@ async function open3D(){
   let THREE, OrbitControls;
   try{ THREE=await import('three'); ({OrbitControls}=await import('./vendor/OrbitControls.js')); }
   catch(e){ log('3D: '+e.message); return toast('3D-Ansicht nur über die Web-Adresse verfügbar, nicht als lokal geöffnete Datei'); }
-  $('#v3d').classList.remove('hidden'); document.body.style.overflow='hidden';
+  $('#v3d').classList.remove('hidden'); document.body.style.overflow='hidden'; overlayOpened();
   if (!v3){
     const host=$('#v3host'), renderer=new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
     renderer.setPixelRatio(Math.min(devicePixelRatio,2)); host.appendChild(renderer.domElement);
@@ -1297,7 +1311,7 @@ async function open3D(){
   const loop=()=>{ if(!v3.run) return; v3.ctl.update(); v3.renderer.render(v3.scene,v3.cam); requestAnimationFrame(loop); };
   loop();
 }
-function close3D(){ if(v3) v3.run=false; $('#v3d').classList.add('hidden'); document.body.style.overflow=''; }
+function close3D(fromBack){ if(v3) v3.run=false; $('#v3d').classList.add('hidden'); document.body.style.overflow=''; if(!fromBack) overlayClosed(); else vpMeta.content=vpOrig; }
 function upd3DButtons(){ $('#v3rot').textContent = v3.ctl.autoRotate ? '⏸ Drehung' : '▶ Drehung'; $('#v3ceil').textContent = (v3.ceil?'☑':'☐')+' Decke'; }
 function build3D(){
   const {THREE,scene}=v3;
@@ -1389,7 +1403,8 @@ function fit3D(){
   v3.ctl.target.copy(c); v3.cam.position.set(c.x+r*0.9, c.y+r*1.0, c.z+r*1.25); v3.ctl.update();
 }
 $('#sk3d').onclick = open3D;
-$('#v3close').onclick = close3D;
+$('#v3close').onclick = ()=>close3D();
+$('#v3x').onclick = ()=>close3D();
 $('#v3rot').onclick = ()=>{ v3.ctl.autoRotate=!v3.ctl.autoRotate; upd3DButtons(); };
 $('#v3ceil').onclick = ()=>{ v3.ceil=!v3.ceil; v3.group.traverse(o=>{ if(o.userData.ceil) o.visible=v3.ceil; }); upd3DButtons(); };
 $('#v3fit').onclick = ()=> fit3D();
@@ -1401,11 +1416,12 @@ const wvc=$('#wvc'), wctx=wvc.getContext('2d');
 const wvEl = () => wv && SK().els.find(x=>x.id===wv.elId && x.type==='poly');
 function openWall(el,i){
   wv={elId:el.id, i, sel:null, focus:null, drag:null};
-  $('#wv').classList.remove('hidden'); document.body.style.overflow='hidden';
+  $('#wv').classList.remove('hidden'); document.body.style.overflow='hidden'; overlayOpened();
   wvRender();
 }
-function closeWall(){
+function closeWall(fromBack){
   const el=wvEl(), i=wv?.i; wv=null;
+  if (fromBack) vpMeta.content=vpOrig; else overlayClosed();
   $('#wv').classList.add('hidden'); document.body.style.overflow='';
   skSelected = el ? {type:'seg', el, i} : null; renderPanel(); draw();
 }
@@ -1632,7 +1648,7 @@ function wvHandleMeasurement(m){
   const nk=list[list.indexOf(k)+1]; wvMark(nk ? $(`#wvPanel [data-k="${nk}"]`) : null);
   toast('Übernommen: '+fmt(m)); return true;
 }
-$('#wvClose').onclick = closeWall;
+$('#wvClose').onclick = ()=>closeWall();
 $('#wvUndo').onclick = ()=> undoStep();
 const wvStep = d => { const el=wvEl(); if(!el) return; const n=wallSegs(el); wv.i=(wv.i+d+n)%n; wv.sel=null; wvRender(); };
 $('#wvPrev').onclick = ()=>wvStep(-1);
