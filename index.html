@@ -309,11 +309,24 @@ async function btConnect(){
     toast('Verbunden: '+dev.name+(getProfile()?' (angelerntes Profil aktiv)':''));
   }catch(e){ log('Fehler: '+e.message); if(e.name!=='NotFoundError') toast('Verbindung fehlgeschlagen: '+e.message); }
 }
-async function btWrite(arr){
+// Schreibvorgänge nacheinander ausführen (Android erlaubt nur einen GATT-Vorgang gleichzeitig)
+let btQueue = Promise.resolve();
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+function btWrite(arr){ const job = btQueue.then(()=>btWriteNow(arr)); btQueue = job.catch(()=>{}); return job; }
+async function btWriteNow(arr){
   const ch = bt.writeCh; if(!ch) return false;
-  const data = new Uint8Array(arr);
-  try{ ch.properties.writeWithoutResponse ? await ch.writeValueWithoutResponse(data) : await ch.writeValue(data); log('→ '+hex(data)); return true; }
-  catch(e){ log('Schreibfehler ('+hex(data)+'): '+e.message); return false; }
+  const data = new Uint8Array(arr), p = ch.properties;
+  // Reihenfolge: wie MeasureOn ohne Antwort; bei Fehlern kurz warten und erneut, zuletzt mit Antwort
+  const tries = [];
+  if (p.writeWithoutResponse) tries.push(['ohne Antwort', ()=>ch.writeValueWithoutResponse(data)], ['ohne Antwort', ()=>ch.writeValueWithoutResponse(data)], ['ohne Antwort', ()=>ch.writeValueWithoutResponse(data)]);
+  if (p.write) tries.push(['mit Antwort', ()=>ch.writeValueWithResponse ? ch.writeValueWithResponse(data) : ch.writeValue(data)]);
+  if (!tries.length) tries.push(['Standard', ()=>ch.writeValue(data)]);
+  for (let i=0;i<tries.length;i++){
+    const [how, fn] = tries[i];
+    try{ await fn(); log('→ '+hex(data)+(i?` (Versuch ${i+1}, ${how})`:'')); return true; }
+    catch(e){ log(`Schreibfehler Versuch ${i+1} (${how}, ${hex(data)}): ${e.name}: ${e.message}`); await sleep(150*(i+1)); }
+  }
+  return false;
 }
 function crc8(d){ let v=0xAA; for(const b of d){ for(let i=7;i>=0;i--){ const x=((v>>7)^(b>>i))&1; v=(v<<1)&0xFF; if(x) v^=0xA6; } } return v; }
 const frame = (typ, payload=[]) => { const f=[0xC0,typ,payload.length,...payload]; return [...f, crc8(f)]; };
@@ -423,8 +436,9 @@ $('#manVal').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#manAdd').c
 $('#simBtn').onclick = ()=> onMeasurement(+(0.3+Math.random()*7).toFixed(3), 'Simulation');
 $('#trigBtn').onclick = async ()=>{
   if(!bt.writeCh) return toast('Kein Gerät verbunden');
-  if (await btWrite(CMD_MEASURE) || await btWrite(CMD_MEASURE_OLD)) return;
-  toast('Fernauslösung wird von diesem Gerät nicht unterstützt');
+  const neu = bt.writeCh.uuid.startsWith('02a6c0d');
+  if (await btWrite(neu ? CMD_MEASURE : CMD_MEASURE_OLD)) return;
+  toast('Befehl konnte nicht gesendet werden – bitte „Log kopieren“ und mir schicken');
 };
 localStorage.removeItem('messwerk-notrig');   // alte Ausblendung aus früherer Version aufheben
 $('#clearBtn').onclick = ()=>{ if(confirm('Alle Einträge dieses Projekts löschen?')){ P().items=[]; save(); renderList(); } };
