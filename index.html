@@ -63,6 +63,11 @@
   #v3host{flex:1;position:relative;overflow:hidden} #v3host canvas{display:block;border:0;border-radius:0}
   .v3bar{display:flex;gap:6px;align-items:center;padding:10px;color:#fff;flex-wrap:wrap}
   .v3hint{color:#aab4b0;margin:0;padding:6px 10px;font-size:12px}
+  #wv{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;display:flex;flex-direction:column}
+  .wvbar{display:flex;gap:6px;align-items:center;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1}
+  #wvc{height:min(56vh,520px);flex:none;border-radius:0;border-left:0;border-right:0}
+  #wvPanel{margin:10px}
+  #wvPanel table{border-collapse:collapse;margin:4px 0} #wvPanel td{padding:3px 6px}
   .log{font-family:ui-monospace,monospace;font-size:11px;max-height:120px;overflow:auto;background:#111;color:#9fe;padding:6px;border-radius:6px;white-space:pre-wrap}
   .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:.3s;pointer-events:none}
   .toast.show{opacity:1}
@@ -211,6 +216,12 @@
   <div id="v3host"></div>
   <p class="v3hint">Ein Finger ziehen = drehen · zwei Finger = zoomen/verschieben · Maus: links drehen, Rad zoomen, rechts verschieben</p>
 </div>
+<div id="wv" class="hidden">
+  <div class="wvbar"><button class="b sm" id="wvPrev" title="Vorherige Wand">◀</button><b id="wvTitle">Wand</b><button class="b sm" id="wvNext" title="Nächste Wand">▶</button><span style="flex:1"></span>
+    <button class="b sm" id="wvUndo" title="Rückgängig">↶</button><button class="b sm p" id="wvClose">Schließen</button></div>
+  <canvas id="wvc"></canvas>
+  <div class="card" id="wvPanel"></div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -263,6 +274,8 @@ function routeMeasurement(m, src){
   $('#liveVal').textContent = fmt(m);
   $('#liveInfo').textContent = 'Quelle: '+src+' · '+new Date().toLocaleTimeString();
   if (navigator.vibrate) navigator.vibrate(40);
+  // 0) Wandansicht offen?
+  if (wv && wvHandleMeasurement(m)) return;
   // 1) aktives Rechnerfeld?
   if (activeTab==='calc' && calcFocus!=null){ fillCalcField(m); return; }
   // 2) ausgewählte Skizzen-Linie?
@@ -758,7 +771,9 @@ function undoStep(silent){
   const id=wallChain?.id;
   SK().els=JSON.parse(h.pop());
   wallChain = id ? (SK().els.find(x=>x.id===id && x.type==='poly' && !x.closed) || null) : null;
-  skSelected=null; histInp=null; drag=null; save(); renderPanel(); draw(); updUndo(); return true;
+  skSelected=null; histInp=null; drag=null; save(); renderPanel(); draw(); updUndo();
+  if (wv){ wv.sel=null; wvRender(); }
+  return true;
 }
 function updUndo(){ const n=hist[SK()?.id]?.length||0; $('#skUndo').disabled=!n; $('#skUndo').style.opacity=n?1:.45; }
 $('#skUndo').onclick = ()=> undoStep();
@@ -801,7 +816,9 @@ function renderPanel(focusFirst){
       ${numField('Länge','seg',s.el.vals[s.i])}
       <label class="pf chk"><input type="checkbox" data-k="slope" ${sl?'checked':''}><span>Dachschräge an dieser Wand</span></label>
       ${sl? numField('Kniestockhöhe (Wandhöhe bis Schräge)','knee',sl.k)+numField('Tiefe der Schräge (waagerecht, von Wand bis volle Höhe)','depth',sl.d) : ''}
-      <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDoor">🚪 + Tür</button><button class="b sm" data-a="addWin">🪟 + Fenster</button>${s.el.closed?'<button class="b sm" data-a="room">🏠 Raum / Höhe</button>':''}</div>`;
+      <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDoor">🚪 + Tür</button><button class="b sm" data-a="addWin">🪟 + Fenster</button>${s.el.closed?'<button class="b sm" data-a="room">🏠 Raum / Höhe</button>':''}</div>
+      <div class="row" style="margin-top:4px"><button class="b sm p" data-a="wall">📐 Wandansicht (Höhen &amp; Schrägen zeichnen)</button></div>
+      ${s.el.prof?.[s.i]?'<p class="muted" style="margin:4px 0">✏️ Diese Wand hat eine eigene Form aus der Wandansicht.</p>':''}`;
   }
   else if (s.type==='room'){
     const r=roomCalc(s.el);
@@ -887,6 +904,7 @@ $('#skPanel').addEventListener('click', e=>{
     (s.el.openings ||= []).push(o); skSelected={type:'open',el:s.el,o}; save(); renderPanel(true); draw(); return;
   }
   if (a==='room'){ skSelected={type:'room',el:s.el}; renderPanel(true); draw(); return; }
+  if (a==='wall'){ openWall(s.el,s.i); return; }
   if (a==='flip'){ const o=s.o; o.type = o.type==='door'?'window':'door'; if(o.type==='window'&&o.sill==null) o.sill=0.9; save(); renderPanel(); draw(); return; }
   if (a==='swing'){ s.o.swing=!s.o.swing; save(); draw(); return; }
   if (a==='close'){ skSelected=null; renderPanel(); draw(); return; }
@@ -980,6 +998,45 @@ function polyArea(el){
   const k=real/px; return Math.abs(sum)/2*k*k;
 }
 const hAtFn = el => i => (el.varH && el.ch?.[i]!=null) ? el.ch[i] : el.height;
+/* ---------- Wandprofil: Oberkante einer Wand in der Frontansicht, Punkte {u: Abstand von links, h: Höhe} in m ---------- */
+const wallSegs = el => el.closed ? el.pts.length : el.pts.length-1;
+function wallLen(el,i){ const v=el.vals[i]; if(v>0) return v; const [a,b]=segPts(el,i); return (Math.hypot(b.x-a.x,b.y-a.y)||60)/(roomPPM(el)||SK().ppm||60); }
+function simplifyProf(pts){   // doppelte und auf einer Linie liegende Punkte entfernen
+  const out=[pts[0]];
+  for (let j=1;j<pts.length-1;j++){ const a=out[out.length-1], b=pts[j], c=pts[j+1];
+    if (b.u-a.u<1e-4) continue;
+    if (Math.abs((b.u-a.u)*(c.h-a.h)-(c.u-a.u)*(b.h-a.h))>1e-6) out.push(b); }
+  out.push(pts[pts.length-1]); return out;
+}
+function lineMin(fs,L){   // Unterkante mehrerer Geraden h=a+b·u auf [0,L]
+  const xs=new Set([0,L]);
+  for (let p=0;p<fs.length;p++) for (let q=p+1;q<fs.length;q++){ const db=fs[p].b-fs[q].b; if(Math.abs(db)>1e-12){ const u=(fs[q].a-fs[p].a)/db; if(u>1e-6&&u<L-1e-6) xs.add(u); } }
+  return simplifyProf([...xs].sort((x,y)=>x-y).map(u=>({u, h:Math.max(0,Math.min(...fs.map(f=>f.a+f.b*u)))})));
+}
+function defaultProfile(el,i){   // aus Raumdaten: Eckhöhen, Kniestock dieser Wand, Schrägen der Nachbarwände (Giebelform)
+  const n=el.pts.length, segs=wallSegs(el), L=wallLen(el,i), H=el.height ?? 2.5, hAt=j=>hAtFn(el)(j) ?? H;
+  const ha=hAt(i), hb=hAt((i+1)%n), base=u=>ha+(hb-ha)*u/L, sl=el.slopes||{}, fs=[{a:ha,b:(hb-ha)/L}];
+  const own=sl[i]; if (own && own.k!=null) fs.push({a:Math.min(own.k,(ha+hb)/2), b:0});
+  const pi = el.closed ? (i-1+n)%n : i-1, ni = el.closed ? (i+1)%n : i+1;
+  const sp = pi>=0 && pi!==i ? sl[pi] : null;
+  if (sp && sp.k!=null && sp.d>0){ const k=Math.min(sp.k,ha); fs.push({a:k, b:(base(sp.d)-k)/sp.d}); }
+  const sn = ni<segs && ni!==i ? sl[ni] : null;
+  if (sn && sn.k!=null && sn.d>0){ const k=Math.min(sn.k,hb), b=-(base(L-sn.d)-k)/sn.d; fs.push({a:k-b*L, b}); }
+  return lineMin(fs,L);
+}
+function wallProfile(el,i){
+  const L=wallLen(el,i), c=el.prof?.[i];
+  if (c && c.pts?.length>=2){ const f=L/(c.L||L); return c.pts.map(p=>({u:p.u*f, h:p.h})); }
+  return defaultProfile(el,i);
+}
+const profArea = pr => pr.reduce((s,p,j)=> j ? s+(p.u-pr[j-1].u)*(p.h+pr[j-1].h)/2 : 0, 0);
+function profH(pr,u){ for (let j=1;j<pr.length;j++) if (u<=pr[j].u+1e-9){ const a=pr[j-1], b=pr[j], d=b.u-a.u; return d>1e-9 ? a.h+(b.h-a.h)*(u-a.u)/d : b.h; } return pr[pr.length-1].h; }
+function profMinH(pr,u0,u1){ return Math.min(profH(pr,u0), profH(pr,u1), ...pr.filter(p=>p.u>u0&&p.u<u1).map(p=>p.h)); }
+function ensureCustom(el,i){   // Profil dieser Wand als eigene Form speichern (auf aktuelle Länge skaliert)
+  const L=wallLen(el,i); el.prof ||= {};
+  el.prof[i] = {L, pts:wallProfile(el,i).map(p=>({u:+p.u.toFixed(4), h:+p.h.toFixed(4)}))};
+  return el.prof[i];
+}
 function roomCalc(el){
   const n=el.pts.length, H=el.height, missing=[], hAt=hAtFn(el);
   el.vals.forEach((v,i)=>{ if(v==null) missing.push('Wand '+(i+1)); });
@@ -996,10 +1053,11 @@ function roomCalc(el){
   let wall=0, slopeArea=0, volRed=0, wfRed=0, proj=0, ok=true;
   for (let i=0;i<n;i++){
     const L=el.vals[i], s=slopes[i], hw=(hAt(i)+hAt((i+1)%n))/2;   // Wand als Trapez: mittlere Höhe der beiden Ecken
-    if (!s){ wall+=L*hw; continue; }
+    wall+=profArea(wallProfile(el,i));   // Wandform (Trapez, Kniestock, Giebel neben Schrägen oder selbst gezeichnet)
+    if (!s) continue;
     if (s.k==null||s.d==null){ ok=false; continue; }
     const k=Math.min(s.k,hw), d=s.d, dh=hw-k;
-    wall+=L*k; slopeArea+=L*Math.hypot(d,dh); volRed+=L*d*dh/2; proj+=L*d;
+    slopeArea+=L*Math.hypot(d,dh); volRed+=L*d*dh/2; proj+=L*d;
     // Wohnfläche: Bereiche < 1 m Höhe zählen nicht, 1–2 m zur Hälfte
     if (dh>0){ const x1=Math.max(0,Math.min(d,(1-k)/dh*d)), x2=Math.max(0,Math.min(d,(2-k)/dh*d)); wfRed+=L*(x1+0.5*(x2-x1)); }
   }
@@ -1223,15 +1281,15 @@ function build3D(){
       const a=pts[i], b=pts[(i+1)%n], L=Math.hypot(b.x-a.x,b.z-a.z); if(L<1e-6) continue;
       const u={x:(b.x-a.x)/L, z:(b.z-a.z)/L}, nin=inNormal(el,i), out={x:-nin.x, z:-nin.y};
       const sl=el.slopes?.[i], hw=(hAt(i)+hAt((i+1)%n))/2;
-      const ha = sl&&sl.k!=null ? Math.min(sl.k,hw) : hAt(i), hb = sl&&sl.k!=null ? Math.min(sl.k,hw) : hAt((i+1)%n);
+      const fr=L/wallLen(el,i), prS=wallProfile(el,i).map(p=>({u:p.u*fr, h:p.h}));
       const ops=(el.openings||[]).filter(o=>o.i===i).map(o=>{ const w=Math.min(o.w||0.9, L-0.1), c=Math.min(Math.max(o.t*L,w/2+0.03),L-w/2-0.03); return {...o, u0:c-w/2, u1:c+w/2, w}; }).sort((x,y)=>x.u0-y.u0);
-      const wallH = uu => ha+(hb-ha)*uu/L;
+      const minH = (u0,u1) => profMinH(prS,u0,u1);
       // Umriss: Türen als Aussparung im Umriss (berühren den Boden), Fenster als Löcher
       const outline=[[0,0]];
-      ops.filter(o=>o.type==='door').forEach(o=>{ const h=Math.min(o.h||2, Math.min(wallH(o.u0),wallH(o.u1))-0.05); outline.push([o.u0,0],[o.u0,h],[o.u1,h],[o.u1,0]); });
-      outline.push([L,0],[L,hb],[0,ha]);
+      ops.filter(o=>o.type==='door').forEach(o=>{ const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05); outline.push([o.u0,0],[o.u0,h],[o.u1,h],[o.u1,0]); });
+      outline.push([L,0]); for (let j=prS.length-1;j>=0;j--) outline.push([prS[j].u, prS[j].h]);
       const shape=new THREE.Shape(outline.map(([x,y])=>new THREE.Vector2(x,y)));
-      ops.filter(o=>o.type==='window').forEach(o=>{ const s0=Math.max(0.02,o.sill??0.9), top=Math.min(s0+(o.h||1.2), Math.min(wallH(o.u0),wallH(o.u1))-0.03); if(top<=s0) return;
+      ops.filter(o=>o.type==='window').forEach(o=>{ const s0=Math.max(0.02,o.sill??0.9), top=Math.min(s0+(o.h||1.2), minH(o.u0,o.u1)-0.03); if(top<=s0) return;
         const hole=new THREE.Path([[o.u0,s0],[o.u1,s0],[o.u1,top],[o.u0,top]].map(([x,y])=>new THREE.Vector2(x,y))); shape.holes.push(hole); o._s0=s0; o._top=top; });
       const geo=new THREE.ExtrudeGeometry(shape,{depth:T, bevelEnabled:false});
       const M=new THREE.Matrix4().makeBasis(new THREE.Vector3(u.x,0,u.z), new THREE.Vector3(0,1,0), new THREE.Vector3(out.x,0,out.z)).setPosition(a.x,0,a.z);
@@ -1239,7 +1297,7 @@ function build3D(){
       ops.forEach(o=>{
         if (o.type==='window' && o._top){ const pg=new THREE.PlaneGeometry(o.w,o._top-o._s0); pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,T/2); const gm=new THREE.Mesh(pg,mat.glass); gm.applyMatrix4(M); g.add(gm); }
         if (o.type==='door'){ // geöffnetes Türblatt
-          const h=Math.min(o.h||2, Math.min(wallH(o.u0),wallH(o.u1))-0.05), lg=new THREE.BoxGeometry(0.04,h,o.w);
+          const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05), lg=new THREE.BoxGeometry(0.04,h,o.w);
           const hingeU=o.swing?o.u1:o.u0; lg.translate(0,h/2,-o.w/2); const lm=new THREE.Mesh(lg,mat.door);
           const LM=new THREE.Matrix4().makeTranslation(hingeU,0,0); lm.applyMatrix4(LM); lm.applyMatrix4(M); g.add(lm); }
       });
@@ -1289,6 +1347,251 @@ $('#v3rot').onclick = ()=>{ v3.ctl.autoRotate=!v3.ctl.autoRotate; upd3DButtons()
 $('#v3ceil').onclick = ()=>{ v3.ceil=!v3.ceil; v3.group.traverse(o=>{ if(o.userData.ceil) o.visible=v3.ceil; }); upd3DButtons(); };
 $('#v3fit').onclick = ()=> fit3D();
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && v3?.run) close3D(); });
+
+/* ================= Wandansicht (Frontansicht einer einzelnen Wand) ================= */
+let wv=null, wvHistInp=null;   // wv = {elId, i, sel:{type:'pt',j}|{type:'open',id}|null, focus, drag}
+const wvc=$('#wvc'), wctx=wvc.getContext('2d');
+const wvEl = () => wv && SK().els.find(x=>x.id===wv.elId && x.type==='poly');
+function openWall(el,i){
+  wv={elId:el.id, i, sel:null, focus:null, drag:null};
+  $('#wv').classList.remove('hidden'); document.body.style.overflow='hidden';
+  wvRender();
+}
+function closeWall(){
+  const el=wvEl(), i=wv?.i; wv=null;
+  $('#wv').classList.add('hidden'); document.body.style.overflow='';
+  skSelected = el ? {type:'seg', el, i} : null; renderPanel(); draw();
+}
+function wvOps(el,i,L){
+  return (el.openings||[]).filter(o=>o.i===i).map(o=>{
+    const w=Math.min(o.w||0.9, Math.max(0.1,L-0.1)), c=Math.min(Math.max(o.t*L, w/2+0.03), L-w/2-0.03), isW=o.type==='window';
+    const y0=isW ? (o.sill ?? 0.9) : 0, y1=y0+(o.h || (isW?1.2:2));
+    return {o, w, u0:c-w/2, u1:c+w/2, c, y0, y1};
+  });
+}
+function wvGeom(){
+  const el=wvEl(), i=wv.i, L=wallLen(el,i), pr=wallProfile(el,i), ops=wvOps(el,i,L);
+  const W=wvc.clientWidth||360, Hc=wvc.clientHeight||400;
+  const maxH=Math.max(1, ...pr.map(p=>p.h), ...ops.map(q=>q.y1));
+  const s=Math.min((W-70)/L, (Hc-130)/maxH), ox=(W-L*s)/2, oy=Hc-92;
+  return {el, i, L, pr, ops, s, ox, oy, maxH, X:u=>ox+u*s, Y:h=>oy-h*s, U:x=>(x-ox)/s, Hh:y=>(oy-y)/s};
+}
+function wvDraw(){
+  if (!wvEl()) return;
+  const dpr=devicePixelRatio||1, W=wvc.clientWidth, H=wvc.clientHeight;
+  wvc.width=Math.round(W*dpr); wvc.height=Math.round(H*dpr);
+  const c=wctx; c.setTransform(dpr,0,0,dpr,0,0); c.clearRect(0,0,W,H);
+  const g=wvGeom(), {L,pr,ops,X,Y,s}=g, sel=wv.sel;
+  // Raster
+  const step = s>120?0.25 : s>45?0.5 : 1;
+  c.strokeStyle='#eef1ef'; c.lineWidth=1; c.beginPath();
+  for (let u=0;u<=L+1e-9;u+=step){ c.moveTo(X(u),Y(0)); c.lineTo(X(u),8); }
+  for (let h=0;Y(h)>8;h+=step){ c.moveTo(X(0)-10,Y(h)); c.lineTo(X(L)+10,Y(h)); }
+  c.stroke();
+  // Wandfläche
+  c.beginPath(); c.moveTo(X(0),Y(0)); c.lineTo(X(L),Y(0)); for (let j=pr.length-1;j>=0;j--) c.lineTo(X(pr[j].u),Y(pr[j].h)); c.closePath();
+  c.fillStyle='#f3efe6'; c.fill(); c.strokeStyle='#1d2321'; c.lineWidth=2; c.stroke();
+  // Schrägen hervorheben + Neigung
+  c.font='600 12px system-ui,sans-serif'; c.textBaseline='middle'; const angLbl=[];
+  for (let j=1;j<pr.length;j++){ const a=pr[j-1], b=pr[j], dh=b.h-a.h, du=b.u-a.u; if (Math.abs(dh)<0.01 || du<1e-6) continue;
+    c.strokeStyle='#b07d4f'; c.lineWidth=4; c.beginPath(); c.moveTo(X(a.u),Y(a.h)); c.lineTo(X(b.u),Y(b.h)); c.stroke();
+    const deg=Math.atan(Math.abs(dh)/du)*180/Math.PI, mx=X((a.u+b.u)/2), my=Y((a.h+b.h)/2), t=Math.round(deg*10)/10+'°';
+    const dx=X(b.u)-X(a.u), dy=Y(b.h)-Y(a.h), dl=Math.hypot(dx,dy)||1, off=18;   // Beschriftung oberhalb (außerhalb) der Wand
+    angLbl.push(['∠ '+t.replace('.',','), mx+dy/dl*off, my-dx/dl*off]); }
+  // Boden
+  c.strokeStyle='#1d2321'; c.lineWidth=3; c.beginPath(); c.moveTo(X(0)-14,Y(0)); c.lineTo(X(L)+14,Y(0)); c.stroke();
+  c.lineWidth=1; c.beginPath(); for (let x=X(0)-14;x<X(L)+14;x+=8){ c.moveTo(x,Y(0)); c.lineTo(x-6,Y(0)+6); } c.stroke();
+  // Öffnungen
+  ops.forEach(q=>{ const isW=q.o.type==='window', on=sel?.type==='open' && sel.id===q.o.id;
+    const x0=X(q.u0), x1=X(q.u1), ya=Y(q.y1), yb=Y(q.y0);
+    c.fillStyle=isW?'#cfe6f7':'#e3cfb8'; c.fillRect(x0,ya,x1-x0,yb-ya);
+    c.strokeStyle=on?'#0f7a5c':'#4a514e'; c.lineWidth=on?3:1.5; c.strokeRect(x0,ya,x1-x0,yb-ya);
+    if (isW){ c.lineWidth=1; c.beginPath(); c.moveTo((x0+x1)/2,ya); c.lineTo((x0+x1)/2,yb); c.stroke(); }
+    else { c.fillStyle='#4a514e'; c.beginPath(); c.arc(q.o.swing?x0+6:x1-6,(ya+yb)/2+4,2.5,0,7); c.fill(); }
+    c.fillStyle='#1d2321'; c.textAlign='center'; c.font='600 12px system-ui,sans-serif';
+    const t=fmt(q.w)+' × '+fmt(q.y1-q.y0), mxo=(x0+x1)/2;
+    if (c.measureText(t).width < x1-x0-6) c.fillText(t,mxo, ya+Math.min(14,(yb-ya)/2));
+    else { c.fillText(fmt(q.w),mxo,ya+12,x1-x0-2); c.fillText('× '+fmt(q.y1-q.y0),mxo,ya+27,x1-x0-2); }
+    if (isW && q.y0>0.05){ c.strokeStyle='#68716d'; c.setLineDash([3,3]); c.beginPath(); c.moveTo(x1+8,yb); c.lineTo(x1+8,Y(0)); c.stroke(); c.setLineDash([]);
+      c.fillStyle='#68716d'; c.textAlign='left'; c.font='11px system-ui,sans-serif'; c.fillText('Br. '+fmt(q.y0), x1+11, (yb+Y(0))/2); }
+  });
+  c.font='600 12px system-ui,sans-serif'; c.textAlign='center'; c.textBaseline='middle'; c.fillStyle='#8a5a2b';
+  angLbl.forEach(([t,x,y])=>{ c.fillText(t,x,y); });
+  // Maßkette unten (Öffnungskanten und Knickpunkte) und Gesamtlänge
+  const xs=[...new Set([0,L,...ops.flatMap(q=>[q.u0,q.u1]),...pr.slice(1,-1).map(p=>p.u)].map(u=>+u.toFixed(4)))].sort((a,b)=>a-b);
+  const dim=(y,us,big)=>{ c.strokeStyle='#4a514e'; c.lineWidth=1; c.beginPath(); c.moveTo(X(us[0]),y); c.lineTo(X(us[us.length-1]),y);
+    us.forEach(u=>{ c.moveTo(X(u)-4,y+4); c.lineTo(X(u)+4,y-4); c.moveTo(X(u),y-6); c.lineTo(X(u),y+6); }); c.stroke();
+    c.font=(big?'700 13px':'12px')+' system-ui,sans-serif'; c.textAlign='center'; c.fillStyle='#1d2321';
+    for (let j=1;j<us.length;j++){ const t=fmt(us[j]-us[j-1]), w=c.measureText(t).width; if (X(us[j])-X(us[j-1])>w+4) c.fillText(t,(X(us[j])+X(us[j-1]))/2,y-9); } };
+  if (xs.length>2) dim(Y(0)+26,xs,false);
+  dim(Y(0)+(xs.length>2?54:30),[0,L],true);
+  // Profilpunkte mit Höhen
+  pr.forEach((p,j)=>{ const on=sel?.type==='pt' && sel.j===j, x=X(p.u), y=Y(p.h);
+    c.fillStyle=on?'#0f7a5c':'#fff'; c.strokeStyle='#0f7a5c'; c.lineWidth=2.5; c.beginPath(); c.arc(x,y,on?9:7,0,7); c.fill(); c.stroke();
+    const t=fmt(p.h); c.font='700 12px system-ui,sans-serif'; c.fillStyle=on?'#0f7a5c':'#1d2321'; c.textBaseline='bottom';
+    if (j===0){ c.textAlign='left'; c.fillText(t,x+12,y-4); } else if (j===pr.length-1){ c.textAlign='right'; c.fillText(t,x-12,y-4); }
+    else { c.textAlign='center'; c.fillText(t,x,y-12); }
+    c.textBaseline='middle';
+  });
+  // Ecken-Beschriftung
+  const n=g.el.pts.length; c.font='600 12px system-ui,sans-serif'; c.fillStyle='#68716d'; c.textBaseline='top';
+  c.textAlign='center'; c.fillText('Ecke '+(g.i+1), X(0), Y(0)+(xs.length>2?62:38)+8); c.fillText('Ecke '+((g.i+1)%n+1), X(L), Y(0)+(xs.length>2?62:38)+8);
+}
+function wvHit(x,y){
+  const g=wvGeom(), {pr,ops,X,Y}=g;
+  let best=null; pr.forEach((p,j)=>{ const d=Math.hypot(X(p.u)-x,Y(p.h)-y); if (d<20 && (!best||d<best.d)) best={type:'pt',j,d}; });
+  if (best) return best;
+  for (let k=ops.length-1;k>=0;k--){ const q=ops[k]; if (x>=X(q.u0)-4 && x<=X(q.u1)+4 && y>=Y(q.y1)-4 && y<=Y(q.y0)+4) return {type:'open',id:q.o.id,q}; }
+  for (let j=1;j<pr.length;j++) if (distSeg({x,y},{x:X(pr[j-1].u),y:Y(pr[j-1].h)},{x:X(pr[j].u),y:Y(pr[j].h)})<16) return {type:'edge',j,u:g.U(x)};
+  return null;
+}
+const r2 = v => Math.round(v*100)/100;   // auf 1 cm runden
+const wvRel = e => { const r=wvc.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; };
+wvc.addEventListener('pointerdown', e=>{
+  if (!wvEl()) return;
+  const {x,y}=wvRel(e), h=wvHit(x,y), g=wvGeom();
+  wv.drag=null;
+  if (!h){ wv.sel=null; wvRender(); return; }
+  if (h.type==='edge'){
+    const u=Math.min(g.L-0.02, Math.max(0.02, r2(h.u)));
+    pushHist(); const cp=ensureCustom(g.el,g.i); cp.pts.splice(h.j,0,{u, h:r2(profH(cp.pts,u))});
+    wv.sel={type:'pt',j:h.j}; wv.drag={type:'pt',j:h.j,hist:true,x,y}; save(); toast('Knickpunkt eingefügt – ziehen oder Höhe eintragen');
+  } else if (h.type==='pt'){ wv.sel={type:'pt',j:h.j}; wv.drag={type:'pt',j:h.j,hist:false,x,y}; }
+  else { wv.sel={type:'open',id:h.id}; wv.drag={type:'open',id:h.id,hist:false,x,y,du:g.U(x)-h.q.c,dh:g.Hh(y)-h.q.y0}; }
+  wvc.setPointerCapture(e.pointerId); wvRender();
+});
+wvc.addEventListener('pointermove', e=>{
+  const d=wv?.drag; if (!d) return;
+  const {x,y}=wvRel(e); if (!d.hist && Math.hypot(x-d.x,y-d.y)<4) return;
+  const g=wvGeom(), el=g.el;
+  if (!d.hist){ pushHist(); d.hist=true; }
+  if (d.type==='pt'){
+    const cp=el.prof?.[g.i] && Math.abs((el.prof[g.i].L||g.L)-g.L)<1e-6 ? el.prof[g.i] : ensureCustom(el,g.i), pts=cp.pts, j=d.j, p=pts[j];
+    if (j>0 && j<pts.length-1) p.u=r2(Math.min(pts[j+1].u-0.01, Math.max(pts[j-1].u+0.01, g.U(x))));
+    let hh=Math.max(0.05, r2(g.Hh(y)));
+    const near=pts.find((q,k)=>k!==j && Math.abs(q.h-hh)*g.s<8); if (near) hh=near.h;   // auf gleiche Höhe einrasten
+    p.h=hh;
+  } else {
+    const o=(el.openings||[]).find(o=>o.id===d.id); if(!o) return;
+    const w=Math.min(o.w||0.9, g.L-0.1), cu=Math.min(g.L-w/2-0.03, Math.max(w/2+0.03, g.U(x)-d.du));
+    o.t=Math.round((cu/g.L)*1e4)/1e4;
+    if (o.type==='window') o.sill=Math.max(0, r2(g.Hh(y)-d.dh));
+  }
+  save(); wvDraw();
+});
+const wvUp = ()=>{ if (wv?.drag){ const moved=wv.drag.hist; wv.drag=null; if (moved){ draw(); wvRender(); } } };
+wvc.addEventListener('pointerup', wvUp); wvc.addEventListener('pointercancel', wvUp);
+
+function wvRender(focusFirst){
+  if (!wvEl()){ closeWall(); return; }
+  wvDraw(); wvPanel(focusFirst); updUndo();
+  const n=wallSegs(wvEl()); $('#wvPrev').disabled=$('#wvNext').disabled = n<2;
+}
+function wvPanel(focusFirst){
+  const g=wvGeom(), {el,i,L,pr,ops}=g, box=$('#wvPanel'), sel=wv.sel; wv.focus=null; wvHistInp=null;
+  $('#wvTitle').textContent=`Wand ${i+1}/${wallSegs(el)} · ${el.name||'Raum'}`;
+  let h='';
+  const q = sel?.type==='open' ? ops.find(q=>q.o.id===sel.id) : null;
+  if (sel?.type==='pt' && pr[sel.j]){
+    const p=pr[sel.j], end=sel.j===0||sel.j===pr.length-1;
+    h=`<b>📍 Punkt der Oberkante</b> <span class="muted">· ${end?(sel.j===0?'linke Wandecke':'rechte Wandecke'):'Knickpunkt '+sel.j}</span>
+      ${end?'':numField('Abstand von links','pu',p.u)}${numField('Höhe (vom Boden)','ph',p.h)}
+      <div class="row" style="margin-top:6px">${end?'':'<button class="b sm d" data-a="pdel">Punkt löschen</button>'}<button class="b sm" data-a="desel">Fertig</button></div>`;
+  } else if (q){
+    const o=q.o, isW=o.type==='window';
+    h=`<b>${isW?'🪟 Fenster':'🚪 Tür'}</b>
+      ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}${numField('Abstand von links (Ecke '+(i+1)+')','ou',q.u0)}
+      <p class="muted" style="margin:2px 0">Abstand rechts: ${fmt(L-q.u1)}</p>
+      <div class="row" style="margin-top:6px"><button class="b sm d" data-a="odel">Entfernen</button><button class="b sm" data-a="desel">Fertig</button></div>`;
+  } else {
+    wv.sel=null;
+    const gross=profArea(pr), oa=ops.reduce((a,q)=>a+(q.o.w||0)*(q.o.h||0),0), hs=pr.map(p=>p.h);
+    h=`<b>🧱 Wand ${i+1}</b> <span class="muted">· ${el.prof?.[i]?'eigene Wandform':'Form aus Raumdaten'}${el.vals[i]>0?'':' · Länge geschätzt'}</span>
+      ${numField('Wandlänge','wl',el.vals[i])}
+      <table><tr><td>Wandfläche brutto</td><td class="v">${fmt(gross,'area')}</td></tr>
+        ${ops.length?`<tr><td>Öffnungen (${ops.length})</td><td class="v">${fmt(oa,'area')}</td></tr>`:''}
+        <tr><td>Wandfläche netto</td><td class="v"><b>${fmt(gross-oa,'area')}</b></td></tr>
+        <tr><td>Höhe ${Math.max(...hs)-Math.min(...hs)>1e-6?'niedrigste / höchste':''}</td><td class="v">${Math.max(...hs)-Math.min(...hs)>1e-6?fmt(Math.min(...hs))+' / '+fmt(Math.max(...hs)):fmt(hs[0])}</td></tr></table>
+      <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDoor">🚪 + Tür</button><button class="b sm" data-a="addWin">🪟 + Fenster</button></div>
+      <p class="muted" style="margin:8px 0 2px">Vorlagen für die Oberkante:</p>
+      <div class="row"><button class="b sm" data-a="pre" data-p="sl">◺ Schräge links</button><button class="b sm" data-a="pre" data-p="sr">◿ Schräge rechts</button><button class="b sm" data-a="pre" data-p="both">⌂ Giebel mit Kehlbalken</button><button class="b sm" data-a="pre" data-p="peak">▲ Spitzgiebel</button></div>
+      ${el.prof?.[i]?'<div class="row" style="margin-top:6px"><button class="b sm" data-a="reset">↺ Form wieder aus Raumdaten (Höhen/Schrägen) erzeugen</button></div>':''}
+      <p class="muted" style="margin:8px 0 0">Tippe auf die Oberkante, um einen Knickpunkt einzufügen. Punkte, Türen und Fenster kannst du ziehen; antippen zeigt Felder zum genauen Eintragen – auch per Laser. ◀ ▶ wechselt die Wand.</p>`;
+  }
+  box.innerHTML=h;
+  if (focusFirst) wvMark(box.querySelector('input[type=number]'));
+}
+function wvMark(inp){
+  document.querySelectorAll('#wvPanel .pf').forEach(x=>x.classList.remove('tgt'));
+  wv.focus=inp||null; inp?.closest('.pf')?.classList.add('tgt');
+}
+function wvApply(inp){
+  const k=inp.dataset.k, el=wvEl(); if(!el||!k) return;
+  const i=wv.i, L=wallLen(el,i), v=parseFloat(String(inp.value).replace(',','.')), num=isNaN(v)?null:toM(v);
+  if (wvHistInp!==inp){ pushHist(); wvHistInp=inp; }
+  if (k==='wl'){ el.vals[i]=num; save(); wvDraw(); return; }
+  if (k==='pu'||k==='ph'){
+    if (num==null || wv.sel?.type!=='pt') return;
+    const cp=ensureCustom(el,i), j=wv.sel.j, p=cp.pts[j]; if(!p) return;
+    if (k==='ph') p.h=Math.max(0.01,num);
+    else if (j>0 && j<cp.pts.length-1) p.u=Math.min(cp.pts[j+1].u-0.005, Math.max(cp.pts[j-1].u+0.005, num));
+    save(); wvDraw(); return;
+  }
+  const o=(el.openings||[]).find(o=>o.id===wv.sel?.id); if(!o) return;
+  if (k==='ow') o.w=num; else if (k==='oh') o.h=num; else if (k==='sill') o.sill=num;
+  else if (k==='ou' && num!=null){ const w=Math.min(o.w||0.9,L-0.1); o.t=Math.min(1,Math.max(0,(num+w/2)/L)); }
+  save(); wvDraw();
+}
+$('#wvPanel').addEventListener('focusin', e=>{ if (e.target.type==='number') wvMark(e.target); });
+$('#wvPanel').addEventListener('input', e=>wvApply(e.target));
+$('#wvPanel').addEventListener('change', e=>{
+  const el=wvEl(); if(!el) return;
+  if (e.target.dataset.k==='wl') applyScale(el);
+  save(); draw(); const k=e.target.dataset.k; wvRender(); const inp=$(`#wvPanel [data-k="${k}"]`); if (inp) wvMark(inp);
+});
+$('#wvPanel').addEventListener('click', e=>{
+  const b=e.target.closest('[data-a]'); if(!b) return; const a=b.dataset.a, el=wvEl(); if(!el) return;
+  const i=wv.i, L=wallLen(el,i);
+  if (a==='desel'){ wv.sel=null; wvRender(); return; }
+  if (a==='addDoor'||a==='addWin'){
+    pushHist();
+    const o = a==='addDoor' ? {id:uid(),type:'door',i,t:0.5,w:0.885,h:2.01,swing:false} : {id:uid(),type:'window',i,t:0.5,w:1.01,h:1.26,sill:0.9};
+    (el.openings ||= []).push(o); wv.sel={type:'open',id:o.id}; save(); draw(); wvRender(true); return;
+  }
+  if (a==='odel'){ pushHist(); el.openings=(el.openings||[]).filter(o=>o.id!==wv.sel?.id); wv.sel=null; save(); draw(); wvRender(); return; }
+  if (a==='pdel'){ pushHist(); const cp=ensureCustom(el,i); cp.pts.splice(wv.sel.j,1); wv.sel=null; save(); draw(); wvRender(); return; }
+  if (a==='reset'){ pushHist(); delete el.prof[i]; wv.sel=null; save(); draw(); wvRender(); toast('Wandform aus Raumdaten erzeugt'); return; }
+  if (a==='pre'){
+    pushHist();
+    const base=defaultProfile(el,i), hx=u=>profH(base,u), hm=Math.max(...base.map(p=>p.h)), k=Math.min(1, hm*0.5), d=Math.min(2, L/3);
+    const pts = { sl:[{u:0,h:k},{u:d,h:hx(d)},{u:L,h:hx(L)}],
+                  sr:[{u:0,h:hx(0)},{u:L-d,h:hx(L-d)},{u:L,h:k}],
+                  both:[{u:0,h:k},{u:d,h:hx(d)},{u:L-d,h:hx(L-d)},{u:L,h:k}],
+                  peak:[{u:0,h:k},{u:L/2,h:hm},{u:L,h:k}] }[b.dataset.p];
+    el.prof ||= {}; el.prof[i]={L, pts:pts.map(p=>({u:r2(p.u), h:r2(p.h)}))};
+    wv.sel={type:'pt',j:b.dataset.p==='sr'?1:b.dataset.p==='peak'?1:0}; save(); draw(); wvRender(true);
+    toast('Vorlage eingefügt – Höhen messen oder Punkte ziehen'); return;
+  }
+});
+function wvHandleMeasurement(m){
+  const el=wvEl(); if(!el) return false;
+  let inp = wv.focus && document.body.contains(wv.focus) ? wv.focus : null;
+  if (!inp) inp = $('#wvPanel [data-k="ph"]') || (wv.sel ? $('#wvPanel input[type=number]') : null) || (el.vals[wv.i]>0 ? null : $('#wvPanel [data-k="wl"]'));
+  if (!inp){ toast('Wandansicht: erst Punkt, Tür/Fenster oder Feld antippen'); return false; }
+  const list=[...document.querySelectorAll('#wvPanel input[type=number]')].map(x=>x.dataset.k), k=inp.dataset.k;
+  measDest='Wandansicht · Wand '+(wv.i+1)+' · '+(inp.closest('.pf')?.querySelector('span')?.textContent||'Feld');
+  inp.value=fromM(m); wvApply(inp); if (k==='wl') applyScale(el);
+  save(); draw(); wvRender();
+  const nk=list[list.indexOf(k)+1]; wvMark(nk ? $(`#wvPanel [data-k="${nk}"]`) : null);
+  toast('Übernommen: '+fmt(m)); return true;
+}
+$('#wvClose').onclick = closeWall;
+$('#wvUndo').onclick = ()=> undoStep();
+const wvStep = d => { const el=wvEl(); if(!el) return; const n=wallSegs(el); wv.i=(wv.i+d+n)%n; wv.sel=null; wvRender(); };
+$('#wvPrev').onclick = ()=>wvStep(-1);
+$('#wvNext').onclick = ()=>wvStep(1);
+addEventListener('resize', ()=>{ if (wv) wvDraw(); });
+document.addEventListener('keydown', e=>{ if (e.key==='Escape' && wv) closeWall(); });
 
 /* ================= Projekte ================= */
 function renderProjects(){
