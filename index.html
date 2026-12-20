@@ -200,6 +200,10 @@
     <p class="muted">Alle Daten werden lokal im Browser gespeichert (localStorage).</p>
   </div>
 </section>
+  <div class="card hidden" id="recentCard">
+    <div class="row" style="justify-content:space-between;margin-bottom:4px"><b>🕘 Zuletzt gemessen</b><button class="b sm" id="recentClear">Leeren</button></div>
+    <div id="recentList"></div>
+  </div>
 </main>
 <div id="v3d" class="hidden">
   <div class="v3bar"><b>🧊 3D-Ansicht</b><span style="flex:1"></span>
@@ -246,7 +250,15 @@ const P = () => S.projects.find(p=>p.id===S.current) || S.projects[0];
 
 /* ================= Messwert-Eingang (zentral) ================= */
 let last = null;
-function onMeasurement(m, src){
+let measDest=null;   // wohin die aktuelle Messung gegangen ist (für „Zuletzt gemessen“)
+function onMeasurement(m, src, reuse=false){
+  measDest=null;
+  const entry = reuse ? null : {id:uid(), v:m, t:Date.now(), src};
+  routeMeasurement(m, src);
+  if (entry){ entry.dest = measDest || 'Protokoll'; const r=(P().recent ||= []); r.unshift(entry); r.length=Math.min(r.length,30); save(); }
+  renderRecent();
+}
+function routeMeasurement(m, src){
   last = m;
   $('#liveVal').textContent = fmt(m);
   $('#liveInfo').textContent = 'Quelle: '+src+' · '+new Date().toLocaleTimeString();
@@ -523,6 +535,7 @@ function computeCalc(){
   }
 }
 function fillCalcField(m){
+  measDest = 'Rechner · '+CALCS[calcKey].f[calcFocus];
   calcVals[calcFocus] = m;
   const n = CALCS[calcKey].f.length;
   if (calcFocus < n-1) calcFocus++;
@@ -888,11 +901,14 @@ $('#skPanel').addEventListener('click', e=>{
 /* Lasermessung in der Skizze */
 function skHandleMeasurement(m){
   if (skFocusEl && document.body.contains(skFocusEl)){
-    const inp=skFocusEl; inp.value=fromM(m); applyPanel(inp); toast('Übernommen: '+fmt(m));
+    const inp=skFocusEl; measDest='Skizze · '+(inp.closest('.pf')?.querySelector('span')?.textContent||'Feld');
+    inp.value=fromM(m); applyPanel(inp); toast('Übernommen: '+fmt(m));
     const list=[...document.querySelectorAll('#skPanel input[type=number]:not([data-deg])')], nx=list[list.indexOf(inp)+1];
     markFocus(nx||null); return true;
   }
-  if (skSelected && (skSelected.type==='seg'||skSelected.type==='line')){ assignToSelected(m); return true; }
+  if (skSelected && (skSelected.type==='seg'||skSelected.type==='line')){
+    measDest = skSelected.type==='seg' ? 'Skizze · Wand '+(skSelected.i+1)+' · '+(skSelected.el.name||'Raum') : 'Skizze · Maßlinie';
+    assignToSelected(m); return true; }
   return false;
 }
 /* Maßstab: Form an die gemessenen Längen anpassen (nicht bei Fotos) */
@@ -1298,11 +1314,30 @@ function showTab(t){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('act', b.dataset.tab===t));
   document.querySelectorAll('main > section').forEach(s=>s.classList.toggle('hidden', s.id!=='tab-'+t));
   if(t==='calc') renderCalc(); if(t==='sketch') renderSkSel(); if(t==='projects') renderProjects();
+  renderRecent();
 }
+/* Liste „Zuletzt gemessen“ unter Rechner und Skizze */
+function renderRecent(){
+  const card=$('#recentCard'); if(!card) return;
+  card.classList.toggle('hidden', !(activeTab==='calc'||activeTab==='sketch'));
+  const r=(P().recent||[]).slice(0,10);
+  $('#recentList').innerHTML = r.length ? `<table>${r.map(e=>`<tr>
+      <td class="v">${fmt(e.v)}</td>
+      <td class="muted" style="white-space:nowrap">${new Date(e.t).toLocaleTimeString('de-DE', {hour:'2-digit',minute:'2-digit',second:'2-digit'})}</td>
+      <td class="muted" style="width:100%">→ ${esc(e.dest||'')}</td>
+      <td><button class="b sm" data-reuse="${e.id}" title="Wert noch einmal übernehmen (ins aktive Feld bzw. die ausgewählte Wand)" aria-label="Wert noch einmal übernehmen">↺</button></td></tr>`).join('')}</table>`
+    : '<p class="muted" style="margin:4px 0">Noch keine Messungen. Neue Werte vom Laser erscheinen hier.</p>';
+}
+$('#recentList').addEventListener('click', e=>{
+  const id=e.target.dataset.reuse; if(!id) return;
+  const en=(P().recent||[]).find(x=>x.id===id); if(!en) return;
+  onMeasurement(en.v, 'aus Liste');   // als neue Messung erfassen, damit das Ziel sichtbar wird
+});
+$('#recentClear').onclick = ()=>{ P().recent=[]; save(); renderRecent(); };
 document.querySelector('nav').onclick = e=>{ const t=e.target.dataset.tab; if(t) showTab(t); };
 $('#unitSel').onchange = e=>{ S.unit=e.target.value; save(); refreshAll(); if(last!=null) $('#liveVal').textContent=fmt(last); };
 $('#btBtn').onclick = btConnect;
-function refreshAll(){ $('#unitSel').value=S.unit; renderList(); if(activeTab==='calc') renderCalc(); if(activeTab==='sketch') renderSkSel(); renderProjects(); }
+function refreshAll(){ $('#unitSel').value=S.unit; renderList(); renderRecent(); if(activeTab==='calc') renderCalc(); if(activeTab==='sketch') renderSkSel(); renderProjects(); }
 
 $('#learnBtn').onclick = startLearn;
 $('#profDel').onclick = ()=>{ localStorage.removeItem('messwerk-bt'); renderBtProfile(); toast('Profil gelöscht'); };
