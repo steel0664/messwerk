@@ -163,6 +163,12 @@
       <button class="b sm" id="skUndo">↶ Rückgängig</button>
       <button class="b sm" id="skPng">PNG-Export</button>
     </div>
+    <div class="toolbar">
+      <button class="b sm" id="zOut" title="Verkleinern">－</button>
+      <button class="b sm" id="zFit" title="Alles anzeigen">⤢ 100 %</button>
+      <button class="b sm" id="zIn" title="Vergrößern">＋</button>
+      <span class="muted" style="align-self:center">Zoomen: zwei Finger / Mausrad · Verschieben: leere Fläche ziehen (Auswählen)</span>
+    </div>
     <canvas id="cv" width="1200" height="800"></canvas>
     <div class="row" style="margin-top:8px" id="skEdit">
       <span class="muted" id="skHint">Linie ziehen → wird ausgewählt → nächste Lasermessung wird zugewiesen.</span>
@@ -508,7 +514,7 @@ function ensureSketch(){ const p=P(); if(!p.sketches.length){ p.sketches.push({i
 function renderSkSel(){
   ensureSketch();
   $('#skSel').innerHTML = P().sketches.map(s=>`<option value="${s.id}" ${s.id===SK().id?'selected':''}>${esc(s.name)}${s.bg?' 📷':''}</option>`).join('');
-  const s=SK(); cv.width=s.w; cv.height=s.h; skSelected=null; renderPanel(); draw();
+  const s=SK(); cv.width=s.w; cv.height=s.h; skSelected=null; view={z:1,ox:0,oy:0}; updZoom(); updUndo(); renderPanel(); draw();
 }
 $('#skSel').onchange = e=>{ P().curSketch=e.target.value; save(); renderSkSel(); };
 $('#skNew').onclick = ()=>{ const p=P(); const s={id:uid(),name:'Skizze '+(p.sketches.length+1),bg:null,els:[],w:1200,h:800}; p.sketches.push(s); p.curSketch=s.id; save(); renderSkSel(); };
@@ -538,12 +544,13 @@ function setTool(t){
   $('#skHint').textContent = TOOL_HINT[t];
   draw();
 }
-$('#skUndo').onclick = ()=>{ SK().els.pop(); skSelected=null; wallChain=null; save(); renderPanel(); draw(); };
-$('#skPng').onclick = ()=>{ const sel=skSelected; skSelected=null; draw(); download(cv.toDataURL('image/png'), SK().name+'.png'); skSelected=sel; draw(); };
+$('#skPng').onclick = ()=>{ const sel=skSelected, v=view; skSelected=null; view=fitView(2); draw(); download(cv.toDataURL('image/png'), SK().name+'.png'); skSelected=sel; view=v; draw(); };
 
 /* ---------- Geometrie ---------- */
-function pos(e){ const r=cv.getBoundingClientRect(); return {x:(e.clientX-r.left)*cv.width/r.width, y:(e.clientY-r.top)*cv.height/r.height}; }
-const scale = ()=> cv.width / cv.getBoundingClientRect().width || 1;
+let view={z:1,ox:0,oy:0};   // Zoom/Verschiebung: Bildschirm = Welt*z + o
+function cvPt(e){ const r=cv.getBoundingClientRect(); return {x:(e.clientX-r.left)*cv.width/r.width, y:(e.clientY-r.top)*cv.height/r.height}; }
+function pos(e){ const c=cvPt(e); return {x:(c.x-view.ox)/view.z, y:(c.y-view.oy)/view.z}; }
+const scale = ()=> (cv.width / cv.getBoundingClientRect().width || 1) / view.z;
 function snap(p){ // an vorhandenen Endpunkten einrasten
   const R=14*scale(); let best=null;
   SK().els.forEach(el=>{ (el.pts||[]).forEach(q=>{ const d=Math.hypot(q.x-p.x,q.y-p.y); if(d<R&&(!best||d<best.d)) best={d,q}; }); });
@@ -580,12 +587,24 @@ function openingGeom(el,o,ppm){
 
 /* ---------- Zeichnen per Zeiger ---------- */
 let wallChain=null, lastTap=0;
+const ptrs=new Map(); let pinch=null, gestureHist=false;
 cv.addEventListener('pointerdown', e=>{
+  try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+  ptrs.set(e.pointerId, cvPt(e));
+  if (ptrs.size>=2){
+    // zweiter Finger = Zoomen: gerade begonnene Aktion des ersten Fingers verwerfen
+    if (gestureHist){ undoStep(true); gestureHist=false; }
+    drag=null; const [a,b]=[...ptrs.values()];
+    pinch={d0:Math.hypot(a.x-b.x,a.y-b.y)||1, z0:view.z, wm:{x:((a.x+b.x)/2-view.ox)/view.z, y:((a.y+b.y)/2-view.oy)/view.z}};
+    return;
+  }
+  gestureHist=false;
   const p = pos(e), s=SK();
-  if (skTool==='line'){ const a=snap(p); drag={mode:'new', el:{id:uid(),type:'line',pts:[a,{...a}],value:null,label:''}}; s.els.push(drag.el); }
+  if (skTool==='line'){ pushHist(); gestureHist=true; const a=snap(p); drag={mode:'new', el:{id:uid(),type:'line',pts:[a,{...a}],value:null,label:''}}; s.els.push(drag.el); }
   else if (skTool==='wall'){
     const now=Date.now(); const a=snap(p);
     if (now-lastTap<300){ wallChain=null; lastTap=0; draw(); return; } lastTap=now;
+    pushHist(); gestureHist=true;
     if (!wallChain){ wallChain={id:uid(),type:'poly',pts:[a],vals:[],closed:false,height:null,name:'',slopes:{},openings:[]}; s.els.push(wallChain); }
     else {
       const st=wallChain.pts[0];
@@ -603,6 +622,7 @@ cv.addEventListener('pointerdown', e=>{
   else if (skTool==='door' || skTool==='window'){
     const h = nearestWall(p, 30*scale());
     if (!h){ toast('Bitte direkt auf eine Raumwand tippen'); return; }
+    pushHist();
     const o = skTool==='door' ? {id:uid(),type:'door',i:h.i,t:h.t,w:0.885,h:2.01,swing:false}
                               : {id:uid(),type:'window',i:h.i,t:h.t,w:1.01,h:1.26,sill:0.9};
     (h.el.openings ||= []).push(o);
@@ -611,37 +631,82 @@ cv.addEventListener('pointerdown', e=>{
     return;
   }
   else if (skTool==='text'){
+    ptrs.delete(e.pointerId);
     const t=prompt('Notiz');
     setTool('select');
-    if(t){ const el={id:uid(),type:'text',pts:[p],label:t}; s.els.push(el); skSelected={type:'text',el}; save(); renderPanel(); draw(); }
+    if(t){ pushHist(); const el={id:uid(),type:'text',pts:[p],label:t}; s.els.push(el); skSelected={type:'text',el}; save(); renderPanel(); draw(); }
     return;
   }
   else if (skTool==='select'){
     skSelected = hitTest(p); renderPanel(skSelected?.type==='room' || skSelected?.type==='open'); draw();
     if (skSelected?.type==='open') drag={mode:'open', start:p, moved:false};
     else if (skSelected) drag={mode:'move', start:p, moved:false, orig:JSON.parse(JSON.stringify(skSelected.el.pts))};
+    else drag={mode:'pan', c0:cvPt(e), o0:{...view}};   // leere Fläche ziehen = verschieben
   }
-  cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', e=>{
-  if(!drag) return; const p=pos(e);
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, cvPt(e));
+  if (pinch && ptrs.size>=2){
+    const [a,b]=[...ptrs.values()], z=clampZ(pinch.z0*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d0), m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    view.z=z; view.ox=m.x-pinch.wm.x*z; view.oy=m.y-pinch.wm.y*z; updZoom(); draw(); return;
+  }
+  if(!drag) return;
+  if (drag.mode==='pan'){ const c=cvPt(e); view.ox=drag.o0.ox+c.x-drag.c0.x; view.oy=drag.o0.oy+c.y-drag.c0.y; draw(); return; }
+  const p=pos(e);
   if (drag.mode==='new'){ drag.el.pts[1]=snap(p); }
   else {
     if (!drag.moved && Math.hypot(p.x-drag.start.x,p.y-drag.start.y) < 8*scale()) return;
-    drag.moved=true;
+    if (!drag.moved){ drag.moved=true; pushHist(); gestureHist=true; }
     if (drag.mode==='open'){ const s=skSelected, [a,b]=segPts(s.el,s.o.i); s.o.t=Math.max(0.05,Math.min(0.95,projSeg(p,a,b).t)); }
     else { const dx=p.x-drag.start.x, dy=p.y-drag.start.y; skSelected.el.pts=drag.orig.map(q=>({x:q.x+dx,y:q.y+dy})); }
   }
   draw();
 });
-cv.addEventListener('pointerup', ()=>{
+function ptrEnd(e){
+  ptrs.delete(e.pointerId);
+  if (pinch){ if (ptrs.size<2) pinch=null; drag=null; return; }
   if (drag?.mode==='new'){
     const [a,b]=drag.el.pts;
-    if (Math.hypot(a.x-b.x,a.y-b.y)<10*scale()) SK().els.pop();
+    if (Math.hypot(a.x-b.x,a.y-b.y)<10*scale()){ SK().els.pop(); dropHist(); }
     else { skSelected={type:'line',el:drag.el}; renderPanel(); }
   }
-  if (drag) save(); drag=null; draw();
-});
+  if (drag && drag.mode!=='pan') save();
+  drag=null; gestureHist=false; draw();
+}
+cv.addEventListener('pointerup', ptrEnd);
+cv.addEventListener('pointercancel', ptrEnd);
+cv.addEventListener('wheel', e=>{ e.preventDefault(); zoomAt(cvPt(e), Math.exp(-e.deltaY*0.0015)); }, {passive:false});
+
+/* ---------- Zoom ---------- */
+function clampZ(z){ return Math.max(0.3, Math.min(8, z)); }
+function zoomAt(c,f){ const z=clampZ(view.z*f), wx=(c.x-view.ox)/view.z, wy=(c.y-view.oy)/view.z; view.z=z; view.ox=c.x-wx*z; view.oy=c.y-wy*z; updZoom(); draw(); }
+function fitView(maxZ=4){
+  const s=SK(); if (s.bg) return {z:1,ox:0,oy:0};
+  const pts=s.els.flatMap(el=>el.pts||[]); if(!pts.length) return {z:1,ox:0,oy:0};
+  const xs=pts.map(p=>p.x), ys=pts.map(p=>p.y), x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys), m=90;
+  const z=clampZ(Math.min(maxZ, cv.width/(x1-x0+2*m), cv.height/(y1-y0+2*m)));
+  return {z, ox:cv.width/2-(x0+x1)/2*z, oy:cv.height/2-(y0+y1)/2*z};
+}
+function updZoom(){ $('#zFit').textContent='⤢ '+Math.round(view.z*100)+' %'; }
+$('#zIn').onclick = ()=> zoomAt({x:cv.width/2,y:cv.height/2},1.3);
+$('#zOut').onclick = ()=> zoomAt({x:cv.width/2,y:cv.height/2},1/1.3);
+$('#zFit').onclick = ()=>{ view=fitView(); updZoom(); draw(); };
+
+/* ---------- Rückgängig: Verlauf je Skizze ---------- */
+const hist={}; let histInp=null;
+function pushHist(){ const h=(hist[SK().id] ||= []); h.push(JSON.stringify(SK().els)); if(h.length>200) h.shift(); updUndo(); }
+function dropHist(){ hist[SK().id]?.pop(); updUndo(); }
+function undoStep(silent){
+  const h=hist[SK().id]; if(!h?.length){ if(!silent) toast('Nichts mehr rückgängig zu machen'); return false; }
+  const id=wallChain?.id;
+  SK().els=JSON.parse(h.pop());
+  wallChain = id ? (SK().els.find(x=>x.id===id && x.type==='poly' && !x.closed) || null) : null;
+  skSelected=null; histInp=null; drag=null; save(); renderPanel(); draw(); updUndo(); return true;
+}
+function updUndo(){ const n=hist[SK()?.id]?.length||0; $('#skUndo').disabled=!n; $('#skUndo').style.opacity=n?1:.45; }
+$('#skUndo').onclick = ()=> undoStep();
+document.addEventListener('keydown', e=>{ if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && activeTab==='sketch' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ e.preventDefault(); undoStep(); } });
+
 function hitTest(p){
   const R=12*scale(), els=SK().els;
   for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type!=='poly') continue; const ppm=roomPPM(el);
@@ -659,7 +724,7 @@ function hitTest(p){
 /* ---------- Bearbeitungsfeld ---------- */
 const numField = (label,key,val) => `<label class="pf"><span>${label}</span><input type="number" step="any" inputmode="decimal" data-k="${key}" value="${val!=null&&!isNaN(val)?fromM(val):''}"><em>${S.unit}</em></label>`;
 function renderPanel(focusFirst){
-  const box=$('#skPanel'), s=skSelected; skFocusEl=null;
+  const box=$('#skPanel'), s=skSelected; skFocusEl=null; histInp=null;
   if(!s){ box.innerHTML=''; box.classList.add('hidden'); return; }
   box.classList.remove('hidden');
   let h='';
@@ -697,6 +762,7 @@ function markFocus(inp){
 }
 function applyPanel(inp){
   const k=inp.dataset.k, s=skSelected; if(!s||!k) return;
+  if (histInp!==inp){ pushHist(); histInp=inp; }   // ein Rückgängig-Schritt pro bearbeitetem Feld
   const v=parseFloat(String(inp.value).replace(',','.')), num = isNaN(v)?null:toM(v);
   switch(k){
     case 'label': s.el.label=inp.value; break;
@@ -718,13 +784,14 @@ $('#skPanel').addEventListener('focusin', e=>{ if(e.target.type==='number') mark
 $('#skPanel').addEventListener('input', e=>{ if(e.target.type!=='checkbox') applyPanel(e.target); });
 $('#skPanel').addEventListener('change', e=>{
   if (e.target.dataset.k!=='slope') return;
-  const s=skSelected; s.el.slopes ||= {};
+  const s=skSelected; pushHist(); s.el.slopes ||= {};
   if (e.target.checked) s.el.slopes[s.i]={k:null,d:null}; else delete s.el.slopes[s.i];
   save(); renderPanel(); draw();
   if (e.target.checked) markFocus($('#skPanel [data-k=knee]'));
 });
 $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
+  if (['addDoor','addWin','flip','swing'].includes(a)) pushHist();
   if (a==='addDoor'||a==='addWin'){
     const o = a==='addDoor' ? {id:uid(),type:'door',i:s.i,t:0.5,w:0.885,h:2.01,swing:false} : {id:uid(),type:'window',i:s.i,t:0.5,w:1.01,h:1.26,sill:0.9};
     (s.el.openings ||= []).push(o); skSelected={type:'open',el:s.el,o}; save(); renderPanel(true); draw(); return;
@@ -734,8 +801,10 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='swing'){ s.o.swing=!s.o.swing; save(); draw(); return; }
   if (a==='close'){ skSelected=null; renderPanel(); draw(); return; }
   if (a==='del'){
+    if ((s.type==='room'||s.type==='seg') && !confirm('Ganzen Raum „'+(s.el.name||'Raum')+'“ löschen?')) return;
+    pushHist();
     if (s.type==='open') s.el.openings=s.el.openings.filter(o=>o!==s.o);
-    else { if ((s.type==='room'||s.type==='seg') && !confirm('Ganzen Raum „'+(s.el.name||'Raum')+'“ löschen?')) return; SK().els=SK().els.filter(x=>x!==s.el); }
+    else SK().els=SK().els.filter(x=>x!==s.el);
     skSelected=null; save(); renderPanel(); draw();
   }
 });
@@ -750,7 +819,7 @@ function skHandleMeasurement(m){
   return false;
 }
 function assignToSelected(m){
-  const s=skSelected; if(s.type==='seg') s.el.vals[s.i]=m; else s.el.value=m;
+  const s=skSelected; pushHist(); if(s.type==='seg') s.el.vals[s.i]=m; else s.el.value=m;
   toast('Zugewiesen: '+fmt(m));
   if (s.type==='seg'){
     const nx=s.el.vals.findIndex(v=>v==null);
@@ -829,10 +898,15 @@ $('#skRooms').addEventListener('click', e=>{
 
 /* ---------- Darstellung ---------- */
 function draw(){
-  const s=SK(); ctx.clearRect(0,0,cv.width,cv.height);
+  const s=SK();
+  ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=s.bg?'#e9ebe8':'#fff'; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.setTransform(view.z,0,0,view.z,view.ox,view.oy);
   const finish=()=>{
-    const sc=Math.max(1, cv.width/900);
-    if(!s.bg){ ctx.strokeStyle='#eef0ee'; ctx.lineWidth=1; for(let x=0;x<cv.width;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,cv.height);ctx.stroke()} for(let y=0;y<cv.height;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(cv.width,y);ctx.stroke()} }
+    const sc=Math.max(1, cv.width/900)/view.z;   // Beschriftungen bleiben beim Zoomen gleich groß
+    if(!s.bg){
+      const x0=Math.floor(-view.ox/view.z/40)*40, x1=(cv.width-view.ox)/view.z, y0=Math.floor(-view.oy/view.z/40)*40, y1=(cv.height-view.oy)/view.z;
+      ctx.strokeStyle='#eef0ee'; ctx.lineWidth=1/view.z;
+      for(let x=x0;x<x1;x+=40){ctx.beginPath();ctx.moveTo(x,y0);ctx.lineTo(x,y1);ctx.stroke()} for(let y=y0;y<y1;y+=40){ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke()} }
     s.els.forEach(el=>{
       if (el.type==='line') dimLine(el.pts[0],el.pts[1],el.value,el.label,skSelected?.el===el,sc);
       else if (el.type==='poly') drawRoom(el,sc);
@@ -840,7 +914,7 @@ function draw(){
     });
     renderRooms();
   };
-  if (s.bg){ let im=imgCache[s.id]; if(!im){ im=new Image(); im.onload=()=>draw(); im.src=s.bg; imgCache[s.id]=im; } if(im.complete){ ctx.drawImage(im,0,0,cv.width,cv.height); finish(); } }
+  if (s.bg){ let im=imgCache[s.id]; if(!im){ im=new Image(); im.onload=()=>draw(); im.src=s.bg; imgCache[s.id]=im; } if(im.complete){ ctx.drawImage(im,0,0,s.w,s.h); finish(); } }
   else finish();
 }
 function drawRoom(el,sc){
