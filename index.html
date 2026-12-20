@@ -797,9 +797,10 @@ function renderPanel(focusFirst){
       <label class="pf chk"><input type="checkbox" data-k="varH" ${s.el.varH?'checked':''}><span>Unterschiedliche Deckenhöhen (je Ecke)</span></label>
       ${s.el.varH ? s.el.pts.map((_,i)=>numField('Deckenhöhe Ecke '+(i+1),'ch'+i,s.el.ch?.[i])).join('') : ''}
       <label class="pf chk"><input type="checkbox" data-k="useAng" ${s.el.useAng?'checked':''}><span>Winkel an den Ecken eintragen</span></label>
-      ${s.el.useAng ? s.el.pts.map((_,i)=>`<label class="pf"><span>Innenwinkel Ecke ${i+1}</span><input type="number" step="any" inputmode="decimal" data-k="ang${i}" data-deg="1" value="${s.el.ang?.[i]??''}" placeholder="≈ ${Math.round(drawnAngle(s.el,i))}"><em>°</em></label>`).join('')
+      ${s.el.useAng ? s.el.pts.map((_,i)=>`<label class="pf"><span>Innenwinkel Ecke ${i+1}</span><input type="number" step="any" inputmode="decimal" data-k="ang${i}" data-deg="1" value="${s.el.ang?.[i]??''}" placeholder="${rightOn(s.el)? effAngle({...s.el,useAng:false},i)+' (Standard)' : '≈ '+Math.round(drawnAngle(s.el,i))}"><em>°</em></label>`).join('')
         + (()=>{ const n=s.el.pts.length, g=s.el.pts.map((_,i)=>s.el.ang?.[i]).filter(v=>v!=null), soll=(n-2)*180;
-             return g.length===n ? `<p class="muted" style="margin:2px 0">Winkelsumme ${g.reduce((a,b)=>a+b,0).toLocaleString('de-DE')}° (soll ${soll}°)${Math.abs(g.reduce((a,b)=>a+b,0)-soll)>0.5?' ⚠️':' ✅'}</p>` : `<p class="muted" style="margin:2px 0">Leere Ecken übernehmen den gezeichneten Winkel. Summe aller Innenwinkel: ${soll}°.</p>`; })() : ''}
+             return g.length===n ? `<p class="muted" style="margin:2px 0">Winkelsumme ${g.reduce((a,b)=>a+b,0).toLocaleString('de-DE')}° (soll ${soll}°)${Math.abs(g.reduce((a,b)=>a+b,0)-soll)>0.5?' ⚠️':' ✅'}</p>` : `<p class="muted" style="margin:2px 0">${rightOn(s.el)?'Leere Ecken sind rechtwinklig (90°, einspringende Ecken 270°).':'Leere Ecken übernehmen den gezeichneten Winkel.'} Summe aller Innenwinkel: ${soll}°.</p>`; })() : ''}
+      ${SK().bg?'':`<label class="pf chk"><input type="checkbox" data-k="rightAngles" ${rightOn(s.el)?'checked':''}><span>Ecken rechtwinklig (90°), außer selbst eingetragene Winkel</span></label>`}
       ${SK().bg?'':`<label class="pf chk"><input type="checkbox" data-k="autoScale" ${s.el.autoScale!==false?'checked':''}><span>Maßstäblich (Form an die Messwerte anpassen)</span></label>`}
       <p class="muted" style="margin:4px 0">${r.missing.length?'Fehlt noch: '+r.missing.join(', '):'✅ Alle Maße vorhanden – Auswertung unten.'}</p>`;
   }
@@ -851,6 +852,7 @@ $('#skPanel').addEventListener('change', e=>{
   if (e.target.dataset.k==='value' && skSelected.type==='line'){ scaleLine(skSelected.el); save(); draw(); return; }
   if (e.target.dataset.k==='autoScale'){ const s=skSelected; pushHist(); s.el.autoScale=e.target.checked; if(s.el.autoScale) applyScale(s.el); save(); draw(); return; }
   if (/^ang\d+$/.test(e.target.dataset.k||'')){ applyScale(skSelected.el); save(); renderPanel(); draw(); return; }
+  if (e.target.dataset.k==='rightAngles'){ const s=skSelected; pushHist(); s.el.rightAngles=e.target.checked; applyScale(s.el); save(); renderPanel(); draw(); return; }
   if (e.target.dataset.k==='useAng'){ const s=skSelected; pushHist(); s.el.useAng=e.target.checked; if(s.el.useAng) applyScale(s.el); save(); renderPanel(); draw(); return; }
   if (e.target.dataset.k==='varH'){
     const s=skSelected; pushHist(); s.el.varH=e.target.checked; save(); renderPanel(); draw();
@@ -905,7 +907,7 @@ function scaleRoom(el){
   let st=0; for(let i=0;i<n;i++) if(!given(i)){ st=i; break; }
   const H=[]; H[st]=snapA(hd[st]);
   for (let j=1;j<n;j++){ const i=(st+j)%n, pv=(i-1+n)%n;
-    let turn = given(i) ? sgn*(Math.PI - el.ang[i]*Math.PI/180) : snapA(normAng(hd[i]-hd[pv]));
+    let turn = given(i) ? sgn*(Math.PI - el.ang[i]*Math.PI/180) : defaultTurn(el, normAng(hd[i]-hd[pv]), snapA);
     H[i]=H[pv]+turn; }
   const v=el.pts.map((p,i)=>({x:Math.cos(H[i])*el.vals[i], y:Math.sin(H[i])*el.vals[i]}));
   const tot=el.vals.reduce((a,b)=>a+b,0), ex=v.reduce((s,q)=>s+q.x,0), ey=v.reduce((s,q)=>s+q.y,0), err=Math.hypot(ex,ey);
@@ -919,6 +921,16 @@ function scaleRoom(el){
   return {err};
 }
 function normAng(a){ while(a>Math.PI) a-=2*Math.PI; while(a<=-Math.PI) a+=2*Math.PI; return a; }
+// Standard: jede Ecke ohne eingetragenen Winkel wird rechtwinklig (90° bzw. 270° bei einspringenden Ecken)
+const rightOn = el => el.rightAngles !== false;
+function defaultTurn(el, t, snapA){ return rightOn(el) ? Math.round(t/(Math.PI/2))*(Math.PI/2) : (snapA ? snapA(t) : t); }
+function effAngle(el,i){ // wirksamer Innenwinkel (Grad): eingetragen > rechtwinklig > gezeichnet
+  if (el.useAng && el.ang?.[i]!=null) return el.ang[i];
+  if (!rightOn(el)) return drawnAngle(el,i);
+  const n=el.pts.length, a=el.pts[(i-1+n)%n], b=el.pts[i], c=el.pts[(i+1)%n], sgn=Math.sign(signedPx(el))||1;
+  const t=defaultTurn(el, normAng(Math.atan2(c.y-b.y,c.x-b.x)-Math.atan2(b.y-a.y,b.x-a.x)));
+  return Math.round((Math.PI - sgn*t)*180/Math.PI);
+}
 function drawnAngle(el,i){ // Innenwinkel an Ecke i laut Zeichnung (Grad)
   const n=el.pts.length, a=el.pts[(i-1+n)%n], b=el.pts[i], c=el.pts[(i+1)%n], sgn=Math.sign(signedPx(el))||1;
   const t=normAng(Math.atan2(c.y-b.y,c.x-b.x)-Math.atan2(b.y-a.y,b.x-a.x)); return (Math.PI - sgn*t)*180/Math.PI;
@@ -1091,7 +1103,7 @@ function drawRoom(el,sc){
         const sel=skSelected?.el===el && skSelected?.corner===i;
         const parts=['E'+(i+1)];
         if (el.varH) parts.push(hAt(i)!=null?fmt(hAt(i)):'?');
-        if (el.useAng) parts.push(el.ang?.[i]!=null ? el.ang[i].toLocaleString('de-DE')+'°' : '≈'+Math.round(drawnAngle(el,i))+'°');
+        if (el.useAng) parts.push(el.ang?.[i]!=null ? el.ang[i].toLocaleString('de-DE')+'°' : rightOn(el) ? effAngle(el,i)+'°' : '≈'+Math.round(drawnAngle(el,i))+'°');
         label(q.x+ox/L*30*sc, q.y+oy/L*30*sc, parts.join(' · '), sel?'#e67e22':'#7d3c98', sc*0.75); }); }
   }
 }
