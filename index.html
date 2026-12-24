@@ -894,7 +894,8 @@ function renderPanel(focusFirst){
     h=`<b>${isW?'🪟 Fenster':'🚪 Tür'}</b> <span class="muted">· Wand ${o.i+1}, ${esc(s.el.name||'Raum')}</span>
       ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}
       <label class="pf"><span>Position auf der Wand</span><input type="range" min="0.05" max="0.95" step="0.01" data-k="ot" value="${o.t}" style="flex:1"></label>
-      <div class="row"><button class="b sm" data-a="flip">${isW?'In Tür umwandeln':'In Fenster umwandeln'}</button>${!isW?'<button class="b sm" data-a="swing">Anschlag wechseln</button>':''}</div>`;
+      <div class="row"><button class="b sm" data-a="flip">${isW?'In Tür umwandeln':'In Fenster umwandeln'}</button>${!isW?'<button class="b sm" data-a="swing">Anschlag wechseln</button>':''}</div>
+      ${surfRow('Foto','o:'+o.id,o.photo,(isW?'Fenster':'Tür')+' von vorne fotografieren und die 4 Ecken auf '+(isW?'die Fensterecken':'die Ecken des Türblatts')+' setzen – erscheint in der 3D-Ansicht.',true)}`;
   }
   { const f=fsTarget(s), what={seg:'dieses Wandmaßes',room:'aller Beschriftungen im Raum',open:'dieser Beschriftung',line:'dieses Maßes',text:'dieses Textes',obj:'dieser Beschriftung'}[s.type];
     if (f) h+=`<div class="row fsrow" style="margin-top:8px"><span class="muted">Schriftgröße ${what}</span><button class="b sm" data-a="fs-">A−</button><b>${Math.round((f.o[f.k]||1)*100)} %</b><button class="b sm" data-a="fs+">A+</button>${(f.o[f.k]||1)!==1?'<button class="b sm" data-a="fs0">Standard</button>':''}</div>`; }
@@ -953,7 +954,7 @@ $('#skPanel').addEventListener('change', e=>{
   if (e.target.checked) markFocus($('#skPanel [data-k=knee]'));
 });
 $('#skPanel').addEventListener('click', e=>{
-  if (skSelected?.type==='obj' && texClick(e, skSelected.el.id)) return;
+  if ((skSelected?.type==='obj'||skSelected?.type==='open') && texClick(e, skSelected.el.id)) return;
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
@@ -1372,12 +1373,13 @@ function renderTexPanel(){
     ${surfRow('Wände','wall',sf.wall, Object.keys(sf.walls||{}).length?'Einzelne Wände haben eigene Bilder (Wandansicht).':'Eigenes Bild für eine einzelne Wand: in der Wandansicht.')}
     <p class="muted" style="margin:4px 0 0">Tipp: Boden oder Wand möglichst gerade von vorne fotografieren. Die Breite gibt an, wie viel vom echten Boden/Wand das Bild zeigt (z. B. 1 m) – danach wird es gekachelt.</p>`;
 }
-function texSet(el, key, val){   // key: floor | wall | w<i>
+function texSet(el, key, val){   // key: floor | wall | ceil | front | w<i> | o:<Öffnungs-ID>
+  if (key.startsWith('o:')){ const o=(el.openings||[]).find(o=>o.id===key.slice(2)); if(!o) return; if(val) o.photo=val; else delete o.photo; return; }
   el.surf ||= {};
   if (key[0]==='w' && key!=='wall'){ el.surf.walls ||= {}; const i=+key.slice(1); if(val) el.surf.walls[i]=val; else delete el.surf.walls[i]; }
   else if (val) el.surf[key]=val; else delete el.surf[key];
 }
-const texGet = (el,key) => key[0]==='w'&&key!=='wall' ? el.surf?.walls?.[+key.slice(1)] : el.surf?.[key];
+const texGet = (el,key) => key.startsWith('o:') ? (el.openings||[]).find(o=>o.id===key.slice(2))?.photo : key[0]==='w'&&key!=='wall' ? el.surf?.walls?.[+key.slice(1)] : el.surf?.[key];
 function texGC(){   // nicht mehr benutzte Bilder entfernen (auch Rückgängig-Schritte berücksichtigen)
   const sk=SK(); if(!sk.tex) return; const used=JSON.stringify(sk.els)+(hist[sk.id]||[]).join('');
   Object.keys(sk.tex).forEach(id=>{ if(!used.includes(id)) delete sk.tex[id]; });
@@ -1395,11 +1397,13 @@ $('#texFile').onchange = async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f||!texPick) return;
   const el=SK().els.find(x=>x.id===texPick.elId); if(!el) return;
   const pick=texPick;
-  try{ const img=await fileImage(f), old=texGet(el,pick.key), isFront=pick.key==='front';
-    const r=await cropOpen(img, old, isFront ? {front:true, aspect: el.w>0&&el.h>0 ? el.h/el.w : null} : {}); if(!r) return;
+  try{ const img=await fileImage(f), old=texGet(el,pick.key), op=pick.key.startsWith('o:') ? (el.openings||[]).find(o=>o.id===pick.key.slice(2)) : null, isFront=pick.key==='front'||!!op;
+    const fo = op ? {front:true, aspect: op.w>0&&op.h>0 ? op.h/op.w : null, hint:`Setze die 4 Ecken genau auf die Ecken ${op.type==='door'?'des Türblatts':'des Fensters (mit Rahmen)'} – oben links, oben rechts, unten rechts, unten links. Schräg fotografiert ist kein Problem.`}
+             : isFront ? {front:true, aspect: el.w>0&&el.h>0 ? el.h/el.w : null} : {};
+    const r=await cropOpen(img, old, fo); if(!r) return;
     const id=uid(); (SK().tex ||= {})[id]=r.t;
     pushHist(); const sf={id, size:r.size || old?.size || 1}; if (r.mode==='stretch') sf.mode='stretch';
-    if (isFront){ delete sf.size; delete sf.mode; if (el.w>0 && !(el.h>0)) el.h=Math.round(el.w*r.t.h/r.t.w*100)/100; }
+    if (isFront){ delete sf.size; delete sf.mode; if (!op && el.w>0 && !(el.h>0)) el.h=Math.round(el.w*r.t.h/r.t.w*100)/100; }
     texSet(el, pick.key, sf); texGC(); texPick=pick;
     if (texPick.key==='ceil' && v3 && !v3.ceil){ v3.ceil=true; upd3DButtons(); }
     texChanged(); toast('Bild übernommen'); }
@@ -1429,8 +1433,8 @@ function cropOpen(img, preset, opt={}){
     const W=img.naturalWidth, H=img.naturalHeight, m=0.15;
     crop={img, q:[{x:W*m,y:H*m},{x:W*(1-m),y:H*m},{x:W*(1-m),y:H*(1-m)},{x:W*m,y:H*(1-m)}], drag:null, done, front:!!opt.front, aspect:opt.aspect};
     $('#cropModes').classList.toggle('hidden', !!opt.front);
-    $('#cropHint').textContent = opt.front ? 'Setze die 4 Ecken genau auf die Ecken der Vorderseite des Möbels (oben links, oben rechts, unten rechts, unten links). Schräg fotografiert ist kein Problem – das Bild wird gerade gerückt.'
-      : 'Ziehe die 4 Ecken auf den Bereich, den du verwenden willst. Schräg fotografiert? Setze die Ecken auf echte Ecken (z. B. einer Fliese oder der ganzen Wand) – das Bild wird gerade gerückt.';
+    $('#cropHint').textContent = opt.hint || (opt.front ? 'Setze die 4 Ecken genau auf die Ecken der Vorderseite des Möbels (oben links, oben rechts, unten rechts, unten links). Schräg fotografiert ist kein Problem – das Bild wird gerade gerückt.'
+      : 'Ziehe die 4 Ecken auf den Bereich, den du verwenden willst. Schräg fotografiert? Setze die Ecken auf echte Ecken (z. B. einer Fliese oder der ganzen Wand) – das Bild wird gerade gerückt.');
     $('#cropW').value = preset?.size ? fromM(preset.size) : fromM(1); $('#cropH').value='';
     document.querySelector(`#crop input[name=cmode][value=${preset?.mode==='stretch'?'stretch':'tile'}]`).checked=true; cropMode();
     $('#cropUnit1').textContent=$('#cropUnit2').textContent=S.unit;
@@ -1574,10 +1578,15 @@ function build3D(){
       const M=new THREE.Matrix4().makeBasis(new THREE.Vector3(u.x,0,u.z), new THREE.Vector3(0,1,0), new THREE.Vector3(out.x,0,out.z)).setPosition(a.x,0,a.z);
       const wm=new THREE.Mesh(geo,texMat(el.surf?.walls?.[i]||el.surf?.wall,mat.wall,{x0:0,y0:0,w:L,h:Math.max(...prS.map(p=>p.h))})); wm.applyMatrix4(M); g.add(wm); edges(geo,M);
       ops.forEach(o=>{
-        if (o.type==='window' && o._top){ const pg=new THREE.PlaneGeometry(o.w,o._top-o._s0); pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,T/2); const gm=new THREE.Mesh(pg,mat.glass); gm.applyMatrix4(M); g.add(gm); }
+        const ph=o.photo && SK().tex?.[o.photo.id];
+        let pmat=null; if (ph){ const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=ph.src; tx.colorSpace=THREE.SRGBColorSpace; pmat=new THREE.MeshStandardMaterial({map:tx, roughness:.6}); }
+        if (o.type==='window' && o._top){ const pg=new THREE.PlaneGeometry(o.w,o._top-o._s0);
+          if (pmat){ pmat.side=THREE.DoubleSide;   // Foto von innen gesehen nicht gespiegelt (abhängig von der Zeichenrichtung des Raums)
+            if (-out.z*u.x+out.x*u.z < 0){ const uv=pg.attributes.uv; for(let k=0;k<uv.count;k++) uv.setX(k,1-uv.getX(k)); } }
+          pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,T/2); const gm=new THREE.Mesh(pg,pmat||mat.glass); gm.applyMatrix4(M); g.add(gm); }
         if (o.type==='door'){ // geöffnetes Türblatt
           const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05), lg=new THREE.BoxGeometry(0.04,h,o.w);
-          const hingeU=o.swing?o.u1:o.u0; lg.translate(0,h/2,-o.w/2); const lm=new THREE.Mesh(lg,mat.door);
+          const hingeU=o.swing?o.u1:o.u0; lg.translate(0,h/2,-o.w/2); const lm=new THREE.Mesh(lg, pmat ? [pmat,pmat,mat.door,mat.door,mat.door,mat.door] : mat.door);
           const LM=new THREE.Matrix4().makeTranslation(hingeU,0,0); lm.applyMatrix4(LM); lm.applyMatrix4(M); g.add(lm); }
       });
       // Dachschräge als geneigte Fläche
@@ -1712,6 +1721,7 @@ function wvDraw(){
   ops.forEach(q=>{ const isW=q.o.type==='window', on=sel?.type==='open' && sel.id===q.o.id;
     const x0=X(q.u0), x1=X(q.u1), ya=Y(q.y1), yb=Y(q.y0);
     c.fillStyle=isW?'#cfe6f7':'#e3cfb8'; c.fillRect(x0,ya,x1-x0,yb-ya);
+    const oi=q.o.photo && texImg(q.o.photo.id); if (oi?.complete && oi.naturalWidth) c.drawImage(oi,x0,ya,x1-x0,yb-ya);
     c.strokeStyle=on?'#0f7a5c':'#4a514e'; c.lineWidth=on?3:1.5; c.strokeRect(x0,ya,x1-x0,yb-ya);
     if (isW){ c.lineWidth=1; c.beginPath(); c.moveTo((x0+x1)/2,ya); c.lineTo((x0+x1)/2,yb); c.stroke(); }
     else { c.fillStyle='#4a514e'; c.beginPath(); c.arc(q.o.swing?x0+6:x1-6,(ya+yb)/2+4,2.5,0,7); c.fill(); }
@@ -1809,6 +1819,7 @@ function wvPanel(focusFirst){
     h=`<b>${isW?'🪟 Fenster':'🚪 Tür'}</b>
       ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}${numField('Abstand von links (Ecke '+(i+1)+')','ou',q.u0)}
       <p class="muted" style="margin:2px 0">Abstand rechts: ${fmt(L-q.u1)}</p>
+      ${surfRow('Foto','o:'+o.id,o.photo,'',true)}
       <div class="row" style="margin-top:6px"><button class="b sm d" data-a="odel">Entfernen</button><button class="b sm" data-a="desel">Fertig</button></div>`;
   } else {
     wv.sel=null;
