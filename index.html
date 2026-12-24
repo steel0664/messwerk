@@ -234,7 +234,7 @@
 </main>
 <div id="v3d" class="hidden">
   <div class="v3bar"><b>🧊 3D-Ansicht</b><span style="flex:1"></span>
-    <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3in" title="Blick aus dem Raum">🚶 Innen</button><button class="b sm" id="v3fit" title="Von außen, alles zeigen">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
+    <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3in" title="Blick aus dem Raum">🚶 Innen</button><button class="b sm" id="v3night" title="Abendlicht mit eingeschalteten Leuchten">🌙 Abend</button><button class="b sm" id="v3fit" title="Von außen, alles zeigen">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
   <div id="v3host"><button class="b ovx" id="v3x" title="3D-Ansicht schließen">✕</button><div id="v3texPanel" class="hidden"></div></div>
   <input type="file" accept="image/*" id="texFile" hidden>
   <p class="v3hint">Ein Finger ziehen = drehen · zwei Finger = zoomen/verschieben · Maus: links drehen, Rad zoomen, rechts verschieben</p>
@@ -860,10 +860,12 @@ function renderPanel(focusFirst){
       <label class="pf"><span>Name</span><input data-k="label" list="objNames" value="${esc(s.el.name||'')}"></label>
       <datalist id="objNames">${['Schrank','Bett','Sofa','Tisch','Kommode','Regal','Küchenzeile','Heizkörper','Badewanne','Dusche','WC','Waschbecken','Kamin','Treppe','Säule'].map(n=>`<option value="${n}">`).join('')}</datalist>
       <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
-      ${numField('Breite','objw',s.el.w)}${numField('Tiefe','objd',s.el.d)}${numField('Höhe','objh',s.el.h)}${numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)}
-      <div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button></div>
-      <div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
-      ${surfRow('Foto','front',s.el.surf?.front,'Vorderseite des Möbels fotografieren und im Ausschnitt die 4 Ecken auf die Möbelecken setzen – erscheint in der 3D-Ansicht. Die Seiten bekommen die Farbe aus dem Foto.',true)}`;
+      ${isCeil(s.el) ? numField('Durchmesser','objw',s.el.w)+numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
+          +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`
+        : numField('Breite','objw',s.el.w)+numField('Tiefe','objd',s.el.d)+numField('Höhe','objh',s.el.h)+numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)
+          +'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button></div>'}
+      ${isCeil(s.el)?'':`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
+      ${surfRow('Foto','front',s.el.surf?.front,'Vorderseite des Möbels fotografieren und im Ausschnitt die 4 Ecken auf die Möbelecken setzen – erscheint in der 3D-Ansicht. Die Seiten bekommen die Farbe aus dem Foto.',true)}`}`;
   else if (s.type==='text') h=`<b>🔤 Notiz</b><label class="pf"><span>Text</span><input data-k="label" value="${esc(s.el.label)}"></label>`;
   else if (s.type==='line') h=`<b>📐 Maßlinie</b>${numField('Länge','value',s.el.value)}<label class="pf"><span>Bezeichnung</span><input data-k="label" value="${esc(s.el.label||'')}"></label>`;
   else if (s.type==='seg'){
@@ -918,7 +920,8 @@ function applyPanel(inp){
   const v=parseFloat(String(inp.value).replace(',','.')), num = isNaN(v)?null:toM(v);
   switch(k){
     case 'label': if (s.type==='obj') s.el.name=inp.value; else s.el.label=inp.value; break;
-    case 'objw': s.el.w=num; break;
+    case 'objw': s.el.w=num; if (isCeil(s.el)) s.el.d=num; break;
+    case 'hang': s.el.hang=num||0; break;
     case 'objd': s.el.d=num; break;
     case 'objh': s.el.h=num; break;
     case 'objz': s.el.z=num||0; break;
@@ -964,7 +967,10 @@ $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
-  if (a==='tpl'){ const t=OBJ_TPL[e.target.dataset.t]; pushHist(); Object.assign(s.el,{name:t.name,w:t.w,d:t.d,h:t.h,z:t.z}); objToWall(s.el,true); save(); renderPanel(); draw(); return; }
+  if (a==='tpl'){ const t=OBJ_TPL[e.target.dataset.t]; pushHist(); Object.assign(s.el,{name:t.name,w:t.w,d:t.d,h:t.h});
+    if (t.ceil){ Object.assign(s.el,{mount:'ceil', lamp:t.lamp, hang:t.hang, rot:0}); delete s.el.z; }
+    else { delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=t.z; objToWall(s.el,true); }
+    save(); renderPanel(); draw(); return; }
   if (a==='toWall'){ pushHist(); if(!objToWall(s.el)) toast('Keine Wand in der Nähe gefunden'); save(); renderPanel(); draw(); return; }
   if (a==='dock'){ doDock(s.el); return; }
   if (a==='undock'){ pushHist(); delete s.el.dock; save(); renderPanel(); return; }
@@ -994,7 +1000,18 @@ const OBJ_TPL = {
   sd:  {ic:'🔌', name:'Steckdose',    w:0.08, d:0.04, h:0.08, z:0.30, wall:true},
   sd2: {ic:'🔌', name:'Doppelsteckdose', w:0.15, d:0.04, h:0.08, z:0.30, wall:true},
   ls:  {ic:'💡', name:'Lichtschalter', w:0.08, d:0.04, h:0.08, z:1.05, wall:true},
+  dl:  {ic:'🪔', name:'Pendelleuchte', w:0.40, d:0.40, h:0.25, hang:0.60, ceil:true, lamp:'pendel'},
+  da:  {ic:'⚪', name:'Deckenleuchte', w:0.35, d:0.35, h:0.10, hang:0,    ceil:true, lamp:'aufbau'},
+  sp:  {ic:'🔆', name:'Einbaustrahler', w:0.08, d:0.08, h:0.02, hang:0,   ceil:true, lamp:'spot'},
 };
+// Deckenhöhe an einem Punkt der Skizze (bei Höhen je Ecke gewichtet nach Abstand zu den Ecken)
+function ceilAt(p){
+  const r=SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(p,x.pts)); if(!r) return 2.5;
+  const H=r.height ?? 2.5; if(!r.varH) return H;
+  let sw=0, sh=0; r.pts.forEach((q,i)=>{ const h=r.ch?.[i] ?? H, w=1/Math.max(1e-3,Math.hypot(q.x-p.x,q.y-p.y))**2; sw+=w; sh+=w*h; }); return sh/sw;
+}
+const isCeil = el => el.mount==='ceil';
+const lampZ = el => Math.max(0, ceilAt(el.pts[0]) - (el.hang||0) - (el.h||0.1));
 // Objekt mit der Rückseite an die nächste Wand stellen (Vorderseite zeigt in den Raum)
 function objToWall(el, quiet){
   const c=el.pts[0]; let best=null;
@@ -1315,8 +1332,9 @@ function draw(){
       if (el.type==='line') dimLine(el.pts[0],el.pts[1],el.value,el.label,skSelected?.el===el,sc,false,null,gf*(el.fs||1));
       else if (el.type==='poly') drawRoom(el,sc,gf*(el.fs||1));
       else if (el.type==='text') label(el.pts[0].x,el.pts[0].y,el.label,skSelected?.el===el?'#e67e22':'#1d2321',sc*gf*(el.fs||1));
-      else if (el.type==='obj') drawObj(el,sc,gf*(el.fs||1));
+      else if (el.type==='obj' && !isCeil(el)) drawObj(el,sc,gf*(el.fs||1));
     });
+    s.els.forEach(el=>{ if (el.type==='obj' && isCeil(el)) drawObj(el,sc,gf*(el.fs||1)); });   // Leuchten zuoberst (hängen über Möbeln)
     if (!s.bg && s.ppm){   // Maßstabsleiste unten links (Bildschirmkoordinaten)
       ctx.save(); ctx.setTransform(1,0,0,1,0,0); const s0=Math.max(1,cv.width/900), pxm=s.ppm*view.z;
       const nice=[0.1,0.2,0.5,1,2,5,10,20,50].find(v=>v*pxm>=70*s0)||50, L=nice*pxm, x=18*s0, y=cv.height-18*s0;
@@ -1335,6 +1353,12 @@ function objCorners(el){
   return [[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]].map(([x,y])=>({x:c.x+x*co-y*si, y:c.y+x*si+y*co}));
 }
 function drawObj(el,sc,tf=1){
+  if (isCeil(el)){   // Leuchte: Kreis mit Kreuz (Plansymbol), gestrichelt = an der Decke
+    const ppm=objPPM(el), c=el.pts[0], r=Math.max(6*sc,(el.w||0.3)*ppm/2), sel=skSelected?.el===el, col=sel?'#e67e22':'#c49a12';
+    ctx.save(); ctx.fillStyle=sel?'rgba(230,126,34,.18)':'rgba(240,200,60,.25)'; ctx.strokeStyle=col; ctx.lineWidth=2*sc; ctx.setLineDash([5*sc,3*sc]);
+    ctx.beginPath(); ctx.arc(c.x,c.y,r,0,7); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+    const k=r*0.7; ctx.beginPath(); ctx.moveTo(c.x-k,c.y-k); ctx.lineTo(c.x+k,c.y+k); ctx.moveTo(c.x+k,c.y-k); ctx.lineTo(c.x-k,c.y+k); ctx.stroke(); ctx.restore();
+    label(c.x, c.y+r+10*sc*tf, el.name||'Leuchte', col, sc*0.7*tf); return; }
   const q=objCorners(el), sel=skSelected?.el===el, col=sel?'#e67e22':'#6c4f8f';
   ctx.beginPath(); q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath();
   ctx.fillStyle=sel?'rgba(230,126,34,.18)':'rgba(108,79,143,.16)'; ctx.fill(); ctx.strokeStyle=col; ctx.lineWidth=2*sc; ctx.stroke();
@@ -1446,9 +1470,9 @@ async function open3D(){
     const scene=new THREE.Scene(); scene.background=new THREE.Color(0xe9eeeb);
     const cam=new THREE.PerspectiveCamera(50,1,0.05,500);
     const ctl=new OrbitControls(cam,renderer.domElement); ctl.enableDamping=true; ctl.autoRotate=true; ctl.autoRotateSpeed=1.5; ctl.maxPolarAngle=Math.PI*0.49;
-    scene.add(new THREE.HemisphereLight(0xffffff,0x99a3a0,1.7));
+    const hemi=new THREE.HemisphereLight(0xffffff,0x99a3a0,1.7); scene.add(hemi);
     const dl=new THREE.DirectionalLight(0xffffff,1.5); dl.position.set(6,12,8); scene.add(dl);
-    v3={THREE,renderer,scene,cam,ctl,host,group:null,ceil:false,run:false};
+    v3={THREE,renderer,scene,cam,ctl,host,group:null,ceil:false,run:false,hemi,dl,night:false};
     v3.resize=()=>{ const w=host.clientWidth||1, h=host.clientHeight||1; renderer.setSize(w,h); cam.aspect=w/h; cam.updateProjectionMatrix(); };
     addEventListener('resize',()=>{ if(v3.run) v3.resize(); });
   }
@@ -1747,7 +1771,24 @@ function build3D(){
     const ctr=pts.reduce((s,q)=>({x:s.x+q.x/n,z:s.z+q.z/n}),{x:0,z:0}); sp.position.set(ctr.x, Math.max(...el.pts.map((_,i)=>hAt(i)))+0.45, ctr.z); sp.scale.set(2.4,0.45,1); sp.renderOrder=10; g.add(sp);
   });
   const palette=[0x7d6b9e,0x5b8c85,0xb07d4f,0x6f8fb3,0xa86a7a,0x8a9a5b];
-  SK().els.filter(e=>e.type==='obj').forEach((el,i)=>{
+  let nLight=0;
+  SK().els.filter(e=>e.type==='obj'&&isCeil(e)).forEach(el=>{   // Leuchten an der Decke
+    const c=P(el.pts[0]), r=Math.max(0.03,(el.w||0.3)/2), h=Math.max(0.01,el.h||0.1), top=ceilAt(el.pts[0]), y0=lampZ(el);
+    const glow=new THREE.MeshStandardMaterial({color:0xfff6e0, emissive:0xffd98a, emissiveIntensity:v3.night?1.6:0.5, roughness:.4, side:D});
+    const shade=new THREE.MeshStandardMaterial({color:0xf2efe8, roughness:.6, side:D});
+    const lg = new THREE.Group(); lg.position.set(c.x,0,c.z);
+    if (el.lamp==='pendel'){
+      const cg=new THREE.CylinderGeometry(r*0.35,r,h,32,1,true); cg.translate(0,y0+h/2,0); lg.add(new THREE.Mesh(cg,shade));
+      const bulb=new THREE.SphereGeometry(Math.min(0.05,r*0.3),16,12); bulb.translate(0,y0+h*0.3,0); lg.add(new THREE.Mesh(bulb,glow));
+      const cord=new THREE.CylinderGeometry(0.004,0.004,Math.max(0.01,top-y0-h),6); cord.translate(0,(top+y0+h)/2,0); lg.add(new THREE.Mesh(cord,new THREE.MeshBasicMaterial({color:0x333333})));
+      const cp=new THREE.CylinderGeometry(0.05,0.05,0.02,16); cp.translate(0,top-0.01,0); lg.add(new THREE.Mesh(cp,shade));
+    } else {
+      const cg=new THREE.CylinderGeometry(r,r,h,32); cg.translate(0,y0+h/2,0); lg.add(new THREE.Mesh(cg,glow));
+    }
+    if (nLight<8){ nLight++; const pl=new THREE.PointLight(0xffe2b0, v3.night?6:1.5, 0, 2); pl.position.set(0,y0-0.05,0); pl.userData.lamp=1; lg.add(pl); }
+    lg.userData.glow=glow; g.add(lg);
+  });
+  SK().els.filter(e=>e.type==='obj'&&!isCeil(e)).forEach((el,i)=>{
     const ppm0=objPPM(el), mm=1/ppm0*(ppm0/ppm);   // Objektmaße in Metern, Position im gemeinsamen Maßstab
     const w=el.w||0.5, d=el.d||0.5, h=el.h||0.8, c=P(el.pts[0]);
     const bg=new THREE.BoxGeometry(w,h,d); bg.translate(0,h/2+(el.z||0),0);
@@ -1777,6 +1818,12 @@ $('#v3x').onclick = ()=>close3D();
 $('#v3rot').onclick = ()=>{ v3.ctl.autoRotate=!v3.ctl.autoRotate; upd3DButtons(); };
 $('#v3ceil').onclick = ()=>{ v3.ceil=!v3.ceil; v3.group.traverse(o=>{ if(o.userData.ceil) o.visible=v3.ceil; }); upd3DButtons(); };
 $('#v3fit').onclick = ()=> fit3D();
+$('#v3night').onclick = ()=>{   // Abendstimmung: Tageslicht gedimmt, Leuchten an
+  v3.night=!v3.night; v3.hemi.intensity=v3.night?0.25:1.7; v3.dl.intensity=v3.night?0.1:1.5; v3.scene.background.set(v3.night?0x1c2230:0xe9eeeb);
+  v3.group.traverse(o=>{ if(o.userData.lamp) o.intensity=v3.night?6:1.5; if(o.userData.glow) o.userData.glow.emissiveIntensity=v3.night?1.6:0.5; });
+  $('#v3night').textContent=v3.night?'☀️ Tag':'🌙 Abend';
+  if (v3.night && !SK().els.some(e=>e.type==='obj'&&isCeil(e))) toast('Noch keine Leuchten – Objekt setzen und Vorlage „Pendelleuchte“, „Deckenleuchte“ oder „Einbaustrahler“ wählen');
+};
 $('#v3in').onclick = ()=>{   // Standpunkt im Raum: Augenhöhe, Blick reihum (drehen = umschauen)
   const {THREE}=v3, box=new THREE.Box3(); v3.group.children.forEach(o=>{ if(!(o instanceof THREE.GridHelper) && !(o instanceof THREE.Sprite)) box.expandByObject(o); });
   const c=box.getCenter(new THREE.Vector3()), sz=box.getSize(new THREE.Vector3()), r=Math.min(sz.x,sz.z)*0.18;
@@ -1817,7 +1864,7 @@ function wvGeom(){
 }
 function wvObjs(g){   // Objekte, die mit der Rückseite an dieser Wand stehen
   const el=g.el, [a,b]=segPts(el,g.i), Lp=Math.hypot(b.x-a.x,b.y-a.y)||1, ppm=roomPPM(el)||SK().ppm||60, nin=inNormal(el,g.i), res=[];
-  SK().els.forEach(o=>{ if(o.type!=='obj') return; const c=o.pts[0], t=((c.x-a.x)*(b.x-a.x)+(c.y-a.y)*(b.y-a.y))/(Lp*Lp), dist=((c.x-a.x)*nin.x+(c.y-a.y)*nin.y)/ppm;
+  SK().els.forEach(o=>{ if(o.type!=='obj'||isCeil(o)) return; const c=o.pts[0], t=((c.x-a.x)*(b.x-a.x)+(c.y-a.y)*(b.y-a.y))/(Lp*Lp), dist=((c.x-a.x)*nin.x+(c.y-a.y)*nin.y)/ppm;
     const fa=(o.rot||0)*Math.PI/180, front={x:-Math.sin(fa), y:Math.cos(fa)};
     if (t<0||t>1||dist<-0.05||dist>(o.d||0.5)/2+0.15 || front.x*nin.x+front.y*nin.y<0.7) return;
     // Blick von innen auf die Wand: u läuft von Ecke i nach Ecke i+1
