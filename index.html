@@ -1714,6 +1714,31 @@ function build3D(){
       if (Math.min(A.L,Math.max(t1,t2))-Math.max(0,Math.min(t1,t2)) < 0.05) return;
       res.push({r,j,B,dist}); }); });
     return res; };
+  // Decke eines Raums mit 4 Wänden: Fläche, die genau an die Oberkanten aller Wände anschließt (Coons-Fläche).
+  // Schrägen, Kniestöcke, Giebel und selbst gezeichnete Wandformen ergeben so die richtige Dachform.
+  const roofQuad = (el,pts) => {
+    const Ls=[0,1,2,3].map(i=>wallLen(el,i)), pr=[0,1,2,3].map(i=>wallProfile(el,i)), h=(i,f)=>profH(pr[i], Math.max(0,Math.min(1,f))*Ls[i]);
+    const C0=s=>h(0,s), C1=s=>h(2,1-s), D0=t=>h(3,1-t), D1=t=>h(1,t);
+    const c00=(h(0,0)+h(3,1))/2, c10=(h(0,1)+h(1,0))/2, c11=(h(1,1)+h(2,0))/2, c01=(h(2,1)+h(3,0))/2;
+    const H=(s,t)=>(1-t)*C0(s)+t*C1(s)+(1-s)*D0(t)+s*D1(t)-((1-s)*(1-t)*c00+s*(1-t)*c10+s*t*c11+(1-s)*t*c01);
+    const knS=[...pr[0].map(q=>q.u/Ls[0]), ...pr[2].map(q=>1-q.u/Ls[2])], knT=[...pr[1].map(q=>q.u/Ls[1]), ...pr[3].map(q=>1-q.u/Ls[3])];
+    const ax=kn=>[...new Set([...Array(25)].map((_,k)=>k/24).concat(kn).map(v=>+Math.max(0,Math.min(1,v)).toFixed(5)))].sort((a,b)=>a-b);
+    const S=ax(knS), Tt=ax(knT), [P0,P1,P2,P3]=pts;
+    const V=(s,t)=>{ const x=(1-s)*(1-t)*P0.x+s*(1-t)*P1.x+s*t*P2.x+(1-s)*t*P3.x, z=(1-s)*(1-t)*P0.z+s*(1-t)*P1.z+s*t*P2.z+(1-s)*t*P3.z; return [x,H(s,t),z]; };
+    const grid=Tt.map(t=>S.map(s=>V(s,t))), hMax=Math.max(...grid.flat().map(v=>v[1]));
+    const sloped = !!(Object.keys(el.slopes||{}).length || Object.keys(el.prof||{}).length);
+    const tri={flat:[], slope:[]};
+    for (let a=0;a<Tt.length-1;a++) for (let b=0;b<S.length-1;b++){
+      const q=[grid[a][b],grid[a][b+1],grid[a+1][b+1],grid[a+1][b]];
+      for (const t of [[q[0],q[1],q[2]],[q[0],q[2],q[3]]]) (sloped && t.some(v=>v[1]<hMax-0.01) ? tri.slope : tri.flat).push(...t);
+    }
+    const all=[...tri.flat,...tri.slope], ext=extOf(all.map(v=>v[0]),all.map(v=>v[2]));
+    const mk=arr=>{ const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(arr.flat(),3)); geo.setAttribute('uv',new THREE.Float32BufferAttribute(arr.flatMap(v=>[v[0],v[2]]),2)); geo.computeVertexNormals(); return geo; };
+    if (tri.flat.length){ const geo=mk(tri.flat); let cmat=mat.ceil;
+      if (el.surf?.ceil && SK().tex?.[el.surf.ceil.id]){ const up=geo.attributes.normal.getY(0)>0; cmat=texMat(el.surf.ceil,mat.ceil,ext).clone(); cmat.side=up?THREE.BackSide:THREE.FrontSide; }
+      const m=new THREE.Mesh(geo,cmat); m.userData.ceil=true; m.visible=v3.ceil; g.add(m); }
+    if (tri.slope.length){ const geo=mk(tri.slope); g.add(new THREE.Mesh(geo,texMat(el.surf?.ceil,mat.slope,ext))); edges(geo); }
+  };
   rooms.forEach(el=>{
     const n=el.pts.length, H=el.height ?? 2.5, hAt=i=>{ const v=hAtFn(el)(i); return v ?? H; }, pts=el.pts.map(P);
     // Boden
@@ -1757,13 +1782,15 @@ function build3D(){
           const LM=new THREE.Matrix4().makeTranslation(hingeU,0,0); lm.applyMatrix4(LM); lm.applyMatrix4(M); g.add(lm); }
       });
       // Dachschräge als geneigte Fläche
-      if (sl && sl.k!=null && sl.d!=null){
+      if (n!==4 && sl && sl.k!=null && sl.d!=null){   // bei 4 Wänden entsteht die Schräge aus den Wandformen (Deckenfläche unten)
         const k=Math.min(sl.k,hw), d=sl.d*1, q=[[a.x,k,a.z],[b.x,k,b.z],[b.x+nin.x*d,hw,b.z+nin.y*d],[a.x+nin.x*d,hw,a.z+nin.y*d]];
         const sg=new THREE.BufferGeometry(); sg.setAttribute('position',new THREE.Float32BufferAttribute(q.flat(),3)); sg.setIndex([0,1,2,0,2,3]); sg.computeVertexNormals();
         const sw=Math.hypot(d,hw-k); sg.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,L,0,L,sw,0,sw],2));   // Bildkoordinaten in Metern
         g.add(new THREE.Mesh(sg,texMat(el.surf?.ceil,mat.slope,{x0:0,y0:0,w:L,h:sw}))); edges(sg);
       }
     }
+    if (n===4){ roofQuad(el,pts); }
+    else {
     // Decke (ein-/ausblendbar): Fächer über die Ecken mit ihren Deckenhöhen; bei Dachschrägen nur der flache Teil (Näherung: Ecken nach innen versetzt)
     const cpts=pts.map((q,i)=>{ let x=q.x, z=q.z;
       [ (i-1+n)%n, i ].forEach(w=>{ const sl=el.slopes?.[w]; if(sl&&sl.d!=null){ const nv=inNormal(el,w); x+=nv.x*sl.d; z+=nv.y*sl.d; } });
@@ -1775,6 +1802,7 @@ function build3D(){
     if (el.surf?.ceil && SK().tex?.[el.surf.ceil.id]){   // Deckenbild: nur von unten sichtbar, damit man von oben in den Raum schauen kann
       const up=cg.attributes.normal.getY(0)>0; cmat=texMat(el.surf.ceil,mat.ceil,extOf(cpts.map(q=>q[0]),cpts.map(q=>q[2]))).clone(); cmat.side=up?THREE.BackSide:THREE.FrontSide; }
     const cm=new THREE.Mesh(cg,cmat); cm.userData.ceil=true; cm.visible=v3.ceil; g.add(cm);
+    }
     // Raumname als Schild
     const r=roomCalc(el), txt=(el.name||'Raum')+(r.A!=null?' · '+fmt(r.living!=null&&(r.hasSlope||r.varied)?r.living:r.A,'area'):'');
     const c=document.createElement('canvas'); c.width=512; c.height=96; const x=c.getContext('2d');
