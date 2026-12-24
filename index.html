@@ -1199,15 +1199,24 @@ function lineMin(fs,L){   // Unterkante mehrerer Geraden h=a+b·u auf [0,L]
   for (let p=0;p<fs.length;p++) for (let q=p+1;q<fs.length;q++){ const db=fs[p].b-fs[q].b; if(Math.abs(db)>1e-12){ const u=(fs[q].a-fs[p].a)/db; if(u>1e-6&&u<L-1e-6) xs.add(u); } }
   return simplifyProf([...xs].sort((x,y)=>x-y).map(u=>({u, h:Math.max(0,Math.min(...fs.map(f=>f.a+f.b*u)))})));
 }
+// volle Raumhöhe gegenüber einer Schräge an Wand i: höchste Eckhöhe der Ecken, die nicht an Wand i liegen
+function fullH(el,i){
+  const n=el.pts.length, H=el.height ?? 2.5; if (!el.varH) return H;
+  const hs=el.pts.map((_,j)=>j).filter(j=>j!==i && j!==(i+1)%n).map(j=>hAtFn(el)(j) ?? H);
+  return hs.length ? Math.max(...hs) : H;
+}
 function defaultProfile(el,i){   // aus Raumdaten: Eckhöhen, Kniestock dieser Wand, Schrägen der Nachbarwände (Giebelform)
   const n=el.pts.length, segs=wallSegs(el), L=wallLen(el,i), H=el.height ?? 2.5, hAt=j=>hAtFn(el)(j) ?? H;
-  const ha=hAt(i), hb=hAt((i+1)%n), base=u=>ha+(hb-ha)*u/L, sl=el.slopes||{}, fs=[{a:ha,b:(hb-ha)/L}];
-  const own=sl[i]; if (own && own.k!=null) fs.push({a:Math.min(own.k,(ha+hb)/2), b:0});
+  const ha=hAt(i), hb=hAt((i+1)%n), sl=el.slopes||{};
   const pi = el.closed ? (i-1+n)%n : i-1, ni = el.closed ? (i+1)%n : i+1;
-  const sp = pi>=0 && pi!==i ? sl[pi] : null;
-  if (sp && sp.k!=null && sp.d>0){ const k=Math.min(sp.k,ha); fs.push({a:k, b:(base(sp.d)-k)/sp.d}); }
-  const sn = ni<segs && ni!==i ? sl[ni] : null;
-  if (sn && sn.k!=null && sn.d>0){ const k=Math.min(sn.k,hb), b=-(base(L-sn.d)-k)/sn.d; fs.push({a:k-b*L, b}); }
+  const sp = pi>=0 && pi!==i && sl[pi]?.k!=null && sl[pi]?.d>0 ? sl[pi] : null;
+  const sn = ni<segs && ni!==i && sl[ni]?.k!=null && sl[ni]?.d>0 ? sl[ni] : null;
+  // Liegt eine Ecke an einer Schrägen-Wand, ist ihre Eckhöhe der Kniestock – die volle Höhe kommt dann von der anderen Ecke bzw. der Raumhöhe
+  const fa = sp ? (sn ? fullH(el,i) : hb) : ha, fb = sn ? (sp ? fullH(el,i) : ha) : hb;
+  const base=u=>fa+(fb-fa)*u/L, fs=[{a:fa,b:(fb-fa)/L}];
+  const own=sl[i]; if (own && own.k!=null) fs.push({a:Math.min(own.k,(ha+hb)/2), b:0});
+  if (sp){ const k=Math.min(sp.k,ha); fs.push({a:k, b:(base(sp.d)-k)/sp.d}); }
+  if (sn){ const k=Math.min(sn.k,hb), b=-(base(L-sn.d)-k)/sn.d; fs.push({a:k-b*L, b}); }
   return lineMin(fs,L);
 }
 function wallProfile(el,i){
@@ -1237,8 +1246,11 @@ function roomCalc(el){
   const hs=el.pts.map((_,i)=>hAt(i)); r.Hmin=Math.min(...hs); r.Hmax=Math.max(...hs); r.varied = r.Hmax-r.Hmin > 1e-6;
   if (r.P==null) return r;
   let wall=0, slopeArea=0, volRed=0, wfRed=0, proj=0, ok=true;
+  // Ecken an einer Schrägen-Wand: eingetragene Eckhöhe = Kniestock; für Volumen/Wohnfläche zählt dort die volle Höhe, die Schräge wird abgezogen
+  const slW=i=>{ const q=slopes[i]; return q && q.k!=null && q.d!=null; };
+  const hV=j=>{ if(!el.varH) return hAt(j); const w=[ (j-1+n)%n, j ].filter(slW); return w.length ? Math.max(...w.map(i=>fullH(el,i))) : hAt(j); };
   for (let i=0;i<n;i++){
-    const L=el.vals[i], s=slopes[i], hw=(hAt(i)+hAt((i+1)%n))/2;   // Wand als Trapez: mittlere Höhe der beiden Ecken
+    const L=el.vals[i], s=slopes[i], hw=slW(i) ? fullH(el,i) : (hAt(i)+hAt((i+1)%n))/2;   // volle Höhe, bis zu der die Schräge ansteigt
     wall+=profArea(wallProfile(el,i));   // Wandform (Trapez, Kniestock, Giebel neben Schrägen oder selbst gezeichnet)
     if (!s) continue;
     if (s.k==null||s.d==null){ ok=false; continue; }
@@ -1254,7 +1266,7 @@ function roomCalc(el){
     const k=Math.sqrt(r.A/Math.abs(signedPx(el))); let vol=0, wf=0, sgn=Math.sign(signedPx(el))||1;
     for (let i=1;i<n-1;i++){
       const p0=el.pts[0], p1=el.pts[i], p2=el.pts[i+1];
-      const a=sgn*((p1.x-p0.x)*(p2.y-p0.y)-(p2.x-p0.x)*(p1.y-p0.y))/2*k*k, hm=(hAt(0)+hAt(i)+hAt(i+1))/3;
+      const a=sgn*((p1.x-p0.x)*(p2.y-p0.y)-(p2.x-p0.x)*(p1.y-p0.y))/2*k*k, hm=(hV(0)+hV(i)+hV(i+1))/3;
       vol+=a*hm; wf+=a*(hm>=2?1:hm>=1?0.5:0);
     }
     r.ceiling=Math.max(0,r.A-proj); r.V=vol-volRed; r.living=Math.max(0,wf-wfRed);
@@ -1711,7 +1723,7 @@ function build3D(){
     for (let i=0;i<n;i++){
       const a=pts[i], b=pts[(i+1)%n], L=Math.hypot(b.x-a.x,b.z-a.z); if(L<1e-6) continue;
       const u={x:(b.x-a.x)/L, z:(b.z-a.z)/L}, nin=inNormal(el,i), out={x:-nin.x, z:-nin.y};
-      const sl=el.slopes?.[i], hw=(hAt(i)+hAt((i+1)%n))/2;
+      const sl=el.slopes?.[i], hw=sl&&sl.k!=null&&sl.d!=null ? fullH(el,i) : (hAt(i)+hAt((i+1)%n))/2;
       const fr=L/wallLen(el,i), prS=wallProfile(el,i).map(p=>({u:p.u*fr, h:p.h}));
       const ops=opsOf(el,i,L), pt=partners(el,i);
       let depth=T;
