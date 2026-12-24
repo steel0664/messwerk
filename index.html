@@ -5,6 +5,10 @@
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MessWerk – Laser-Messprotokoll</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1d2321">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
   :root{
     --bg:#f4f5f2; --card:#fff; --ink:#1d2321; --muted:#68716d; --line:#dfe3df;
@@ -198,6 +202,11 @@
 
 <!-- ============ PROJEKTE ============ -->
 <section id="tab-projects" class="hidden">
+  <div class="card" id="appCard">
+    <b>📱 Als App installieren</b>
+    <p class="muted" id="appInfo" style="margin:6px 0">MessWerk lässt sich wie eine App auf dem Startbildschirm installieren: eigenes Symbol, Vollbild ohne Browserleiste, funktioniert auch ohne Internet.</p>
+    <div class="row"><button class="b p hidden" id="appInstall">App installieren</button></div>
+  </div>
   <div class="card">
     <div class="row"><input id="pName" placeholder="Neues Projekt, z. B. Wohnzimmer" style="flex:1"><button class="b p" id="pAdd">Anlegen</button></div>
     <div id="pList" style="margin-top:8px"></div>
@@ -1670,6 +1679,21 @@ $('#pList').onclick = e=>{
   if(a==='ren'){ const n=prompt('Projektname',p.name); if(n){ p.name=n; save(); refreshAll(); } }
   if(a==='del'){ if(S.projects.length===1) return toast('Mindestens ein Projekt nötig'); if(confirm(`„${p.name}“ löschen?`)){ S.projects=S.projects.filter(x=>x.id!==id); if(S.current===id) S.current=S.projects[0].id; save(); refreshAll(); } }
 };
+/* ================= App-Installation (PWA) ================= */
+let installEvt=null;
+const isApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+function updAppCard(){
+  if (isApp()){ $('#appInfo').textContent='✅ MessWerk läuft als installierte App. Updates kommen automatisch, sobald du online bist.'; $('#appInstall').classList.add('hidden'); return; }
+  $('#appInstall').classList.toggle('hidden', !installEvt);
+  if (!installEvt) $('#appInfo').innerHTML='MessWerk lässt sich wie eine App installieren: eigenes Symbol, Vollbild ohne Browserleiste, funktioniert auch ohne Internet.<br><b>In Chrome:</b> Menü ⋮ → „Zum Startbildschirm hinzufügen“ bzw. „App installieren“.';
+}
+addEventListener('beforeinstallprompt', e=>{ e.preventDefault(); installEvt=e; updAppCard(); });
+addEventListener('appinstalled', ()=>{ installEvt=null; toast('MessWerk wurde installiert'); updAppCard(); });
+$('#appInstall').onclick = async ()=>{ if(!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(()=>{}); installEvt=null; updAppCard(); };
+updAppCard();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(e=>log('Offline-Modus: '+e.message));
+navigator.storage?.persist?.().catch(()=>{});   // Daten nicht automatisch vom Browser löschen lassen
+
 $('#bkExp').onclick = ()=> download(JSON.stringify(S), 'messwerk-backup-'+new Date().toISOString().slice(0,10)+'.json', 'application/json');
 $('#bkImp').onchange = e=>{ const f=e.target.files[0]; if(!f) return; f.text().then(t=>{ try{ const d=JSON.parse(t); if(!d.projects) throw 0; if(confirm('Aktuelle Daten durch Backup ersetzen?')){ S=d; imgCache={}; save(); refreshAll(); toast('Backup geladen'); } }catch(_){ toast('Ungültige Datei'); } }); e.target.value=''; };
 
