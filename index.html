@@ -682,6 +682,21 @@ function nearestWall(p,R){
     for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i), r=projSeg(p,a,b); if(r.d<R && (!best||r.d<best.d)) best={el,i,t:Math.max(0.05,Math.min(0.95,r.t)),d:r.d}; } });
   return best;
 }
+// Nachbarwände (anderer Raum, gegenüberliegend, höchstens 0,6 m entfernt) einer Wand – für gemeinsame Türen
+function partnerWalls(el,i){
+  const ppm=roomPPM(el)||SK().ppm||60, [a,b]=segPts(el,i), L=Math.hypot(b.x-a.x,b.y-a.y)||1, u={x:(b.x-a.x)/L,y:(b.y-a.y)/L}, nA=inNormal(el,i), res=[];
+  SK().els.forEach(r=>{ if(r===el||r.type!=='poly'||!r.closed) return; r.pts.forEach((_,j)=>{ const nB=inNormal(r,j); if (nA.x*nB.x+nA.y*nB.y > -0.99) return;
+    const [c,d]=segPts(r,j), dist=-((c.x-a.x)*nA.x+(c.y-a.y)*nA.y)/ppm; if (dist<-0.01||dist>0.6) return;
+    const t1=(c.x-a.x)*u.x+(c.y-a.y)*u.y, t2=(d.x-a.x)*u.x+(d.y-a.y)*u.y; if (Math.min(L,Math.max(t1,t2))-Math.max(0,Math.min(t1,t2)) < 0.05*ppm) return;
+    res.push({r,j,dist}); }); });
+  return res;
+}
+// dieselbe Tür/dasselbe Fenster ist auch im Nachbarraum eingetragen → nur einmal zeigen (beim zuerst gezeichneten Raum)
+function dupOpening(el,o){
+  const els=SK().els, ppm=roomPPM(el)||SK().ppm||60, g=openingGeom(el,o,ppm); if(!g) return false;
+  return partnerWalls(el,o.i).some(({r,j})=> els.indexOf(r)<els.indexOf(el) && (r.openings||[]).some(q=>{ if(q.i!==j||q.type!==o.type) return false;
+    const h=openingGeom(r,q,roomPPM(r)||ppm); return h && Math.hypot(h.c.x-g.c.x,h.c.y-g.c.y) < 0.4*ppm; }));
+}
 function openingGeom(el,o,ppm){
   const [a,b]=segPts(el,o.i); if(!b) return null;
   const len=Math.hypot(b.x-a.x,b.y-a.y)||1, u={x:(b.x-a.x)/len, y:(b.y-a.y)/len};
@@ -753,7 +768,13 @@ cv.addEventListener('pointerdown', e=>{
     if (skSelected?.corner!=null && skSelected.el.varH) markFocus($('#skPanel [data-k=ch'+skSelected.corner+']'));
     else if (skSelected?.corner!=null && skSelected.el.useAng) $('#skPanel [data-k=ang'+skSelected.corner+']')?.scrollIntoView({block:'center'});
     if (skSelected?.type==='open') drag={mode:'open', start:p, moved:false};
-    else if (skSelected) drag={mode:'move', start:p, moved:false, orig:JSON.parse(JSON.stringify(skSelected.el.pts))};
+    else if (skSelected){
+      // Räume: verbundene (angedockte) Räume und die Möbel darin wandern mit
+      const els = skSelected.el.type==='poly' && skSelected.el.closed ? dockGroup(skSelected.el) : [skSelected.el];
+      const objs = skSelected.el.type==='poly' ? SK().els.filter(o=>o.type==='obj' && els.some(r=>inPoly(o.pts[0],r.pts))) : [];
+      const all=[...els,...objs];
+      drag={mode:'move', start:p, moved:false, items:all.map(e=>({e, orig:JSON.parse(JSON.stringify(e.pts))}))};
+    }
     else drag={mode:'pan', c0:cvPt(e), o0:{...view}};   // leere Fläche ziehen = verschieben
   }
 });
@@ -771,7 +792,7 @@ cv.addEventListener('pointermove', e=>{
     if (!drag.moved && Math.hypot(p.x-drag.start.x,p.y-drag.start.y) < 8*scale()) return;
     if (!drag.moved){ drag.moved=true; pushHist(); gestureHist=true; }
     if (drag.mode==='open'){ const s=skSelected, [a,b]=segPts(s.el,s.o.i); s.o.t=Math.max(0.05,Math.min(0.95,projSeg(p,a,b).t)); }
-    else { const dx=p.x-drag.start.x, dy=p.y-drag.start.y; skSelected.el.pts=drag.orig.map(q=>({x:q.x+dx,y:q.y+dy})); }
+    else { const dx=p.x-drag.start.x, dy=p.y-drag.start.y; drag.items.forEach(it=>{ it.e.pts=it.orig.map(q=>({x:q.x+dx,y:q.y+dy})); }); }
   }
   draw();
 });
@@ -827,7 +848,7 @@ function hitTest(p){
   for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type!=='poly'||!el.closed) continue;
     const i=el.pts.findIndex(q=>Math.hypot(q.x-p.x,q.y-p.y)<14*scale()); if(i>=0) return {type:'room',el,corner:i}; }
   for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type!=='poly') continue; const ppm=roomPPM(el);
-    for (const o of el.openings||[]){ const g=openingGeom(el,o,ppm); if(g && Math.hypot(g.c.x-p.x,g.c.y-p.y) < Math.max(18*scale(), g.half)) return {type:'open',el,o}; } }
+    for (const o of el.openings||[]){ if (dupOpening(el,o)) continue; const g=openingGeom(el,o,ppm); if(g && Math.hypot(g.c.x-p.x,g.c.y-p.y) < Math.max(18*scale(), g.half)) return {type:'open',el,o}; } }
   for (let k=els.length-1;k>=0;k--){
     const el=els[k];
     if (el.type==='text'){ if(Math.hypot(el.pts[0].x-p.x,el.pts[0].y-p.y)<30*scale()*(SK().fs||1)*(el.fs||1)) return {type:'text',el}; }
@@ -906,6 +927,8 @@ function renderPanel(focusFirst){
       ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}
       <label class="pf"><span>Position auf der Wand</span><input type="range" min="0.05" max="0.95" step="0.01" data-k="ot" value="${o.t}" style="flex:1"></label>
       <div class="row"><button class="b sm" data-a="flip">${isW?'In Tür umwandeln':'In Fenster umwandeln'}</button>${!isW?'<button class="b sm" data-a="swing">Anschlag wechseln</button>':''}</div>
+      ${!isW ? (()=>{ const pw=partnerWalls(s.el,o.i), other=pw[0]?.r; const A=esc(s.el.name||'Raum'), B=other?esc(other.name||'Raum'):'außen';
+        return `<div class="row" style="margin-top:4px"><span class="muted">Öffnet in:</span><button class="b sm${!o.out?' p':''}" data-a="into" data-v="0">${other?'🚪 '+A:'nach innen ('+A+')'}</button><button class="b sm${o.out?' p':''}" data-a="into" data-v="1">${other?'🚪 '+B:'nach außen'}</button></div>`; })() : ''}
       ${surfRow('Foto','o:'+o.id,o.photo,(isW?'Fenster':'Tür')+' von vorne fotografieren und die 4 Ecken auf '+(isW?'die Fensterecken':'die Ecken des Türblatts')+' setzen – erscheint in der 3D-Ansicht.',true)}`;
   }
   { const f=fsTarget(s), what={seg:'dieses Wandmaßes',room:'aller Beschriftungen im Raum',open:'dieser Beschriftung',line:'dieses Maßes',text:'dieses Textes',obj:'dieser Beschriftung'}[s.type];
@@ -990,6 +1013,7 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='wall'){ openWall(s.el,s.i); return; }
   if (a==='flip'){ const o=s.o; o.type = o.type==='door'?'window':'door'; if(o.type==='window'&&o.sill==null) o.sill=0.9; save(); renderPanel(); draw(); return; }
   if (a==='swing'){ s.o.swing=!s.o.swing; save(); draw(); return; }
+  if (a==='into'){ pushHist(); if (e.target.dataset.v==='1') s.o.out=true; else delete s.o.out; save(); renderPanel(); draw(); return; }
   if (a==='close'){ skSelected=null; renderPanel(); draw(); return; }
   if (a==='del'){
     if ((s.type==='room'||s.type==='seg') && !confirm('Ganzen Raum „'+(s.el.name||'Raum')+'“ löschen?')) return;
@@ -1056,6 +1080,7 @@ function dockPanel(el){
       ${numField('Wandstärke dazwischen','dkGap',d.gap)}
       ${numField(`Versatz ab Ecke ${+d.j+1} von „${esc(B.name||'Raum')}“`,'dkOff',d.off)}
       <div class="row" style="margin-top:4px"><button class="b sm p" data-a="dock">🔗 Andocken</button>${el.dock?'<button class="b sm" data-a="undock">Verbindung lösen</button>':''}</div>
+      ${(()=>{ const gr=dockGroup(el).filter(r=>r!==el); return gr.length ? `<p style="margin:4px 0">🔗 <b>Fest verbunden mit:</b> ${gr.map(r=>esc(r.name||'Raum')).join(', ')} – beim Verschieben wandern alle mit.</p>` : ''; })()}
       <p class="muted" style="margin:4px 0">Türen auf der gemeinsamen Wand werden in der 3D-Ansicht in beiden Räumen als Durchgang ausgeschnitten.</p>`;
   } else h+=`<p class="muted" style="margin:4px 0">Zeichne weitere Räume in diese Skizze oder hole sie aus einer anderen Skizze, um sie zu verbinden.</p>`;
   if (imp.length) h+=`<p style="margin:6px 0 2px"><b>📥 Raum aus anderer Skizze holen</b></p><div class="row">${imp.map(({k,r})=>`<button class="b sm" data-a="imp" data-id="${k.id}:${r.id}">📥 ${esc(r.name||'Raum')} · ${esc(k.name||'Skizze')}</button>`).join('')}</div>`;
@@ -1086,6 +1111,12 @@ function doDock(A){
   const d=dockState(A); if(!d.to) return;
   pushHist(); A.dock={to:d.to, i:+d.i, j:+d.j, gap:d.gap??0.12, off:d.off??0}; dockUI.open=true;
   if (dockApply(A)){ toast('Raum angedockt'); save(); renderPanel(); fitView(); draw(); }
+}
+// alle Räume, die über Andock-Verbindungen zusammenhängen
+function dockGroup(el){
+  const rooms=SK().els.filter(r=>r.type==='poly'&&r.closed), out=new Set([el]), q=[el];
+  while (q.length){ const x=q.pop(); rooms.forEach(r=>{ if(!out.has(r) && (r.dock?.to===x.id || x.dock?.to===r.id)){ out.add(r); q.push(r); } }); }
+  return [...out];
 }
 // nach Maßänderungen angedockte Räume wieder anlegen
 function redock(changed){
@@ -1404,7 +1435,7 @@ function drawRoom(el,sc,tf=1){
   });
   // Wandmaße außen an die Wand, damit sie nicht mit Türen/Fenstern/Raumdaten kollidieren
   for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i), nv=el.closed?inNormal(el,i):{x:0,y:0}; dimLine(a,b,el.vals[i],'',skSelected?.el===el&&skSelected.type==='seg'&&skSelected.i===i,sc,true,el.closed?{x:-nv.x,y:-nv.y}:null,tf*(el.fsw?.[i]||1)); }
-  (el.openings||[]).forEach(o=>drawOpening(el,o,ppm,sc,tf*(o.fs||1)));
+  (el.openings||[]).forEach(o=>{ if (!dupOpening(el,o)) drawOpening(el,o,ppm,sc,tf*(o.fs||1)); });
   el.pts.forEach(q=>{ctx.fillStyle='#1d2321';ctx.beginPath();ctx.arc(q.x,q.y,4*sc,0,7);ctx.fill()});
   if (el.closed){
     const c=el.pts.reduce((a,q)=>({x:a.x+q.x/n,y:a.y+q.y/n}),{x:0,y:0}), r=roomCalc(el);
@@ -1430,9 +1461,10 @@ function drawOpening(el,o,ppm,sc,tf=1){
   if (o.type==='window'){
     [-3,0,3].forEach(d=>ln({x:p1.x+nv.x*d*sc,y:p1.y+nv.y*d*sc},{x:p2.x+nv.x*d*sc,y:p2.y+nv.y*d*sc}));
   } else {
-    const hinge=o.swing?p2:p1, other=o.swing?p1:p2, r=2*half, tip={x:hinge.x+nv.x*r,y:hinge.y+nv.y*r};
+    const sv = o.out ? {x:-nv.x,y:-nv.y} : nv;   // Öffnungsrichtung: in diesen Raum oder hinaus / in den Nachbarraum
+    const hinge=o.swing?p2:p1, other=o.swing?p1:p2, r=2*half, tip={x:hinge.x+sv.x*r,y:hinge.y+sv.y*r};
     ln(hinge,tip);
-    const a0=Math.atan2(nv.y,nv.x), a1=Math.atan2(other.y-hinge.y,other.x-hinge.x); let d=a1-a0; while(d>Math.PI) d-=2*Math.PI; while(d<-Math.PI) d+=2*Math.PI;
+    const a0=Math.atan2(sv.y,sv.x), a1=Math.atan2(other.y-hinge.y,other.x-hinge.x); let d=a1-a0; while(d>Math.PI) d-=2*Math.PI; while(d<-Math.PI) d+=2*Math.PI;
     ctx.lineWidth=1.2*sc; ctx.setLineDash([4*sc,3*sc]); ctx.beginPath(); ctx.arc(hinge.x,hinge.y,r,a0,a0+d,d<0); ctx.stroke(); ctx.setLineDash([]);
   }
   ctx.restore();
@@ -1763,7 +1795,11 @@ function build3D(){
       pt.forEach(({r,j,B,dist})=>{ depth=Math.min(depth, Math.max(0.01, dist/2));
         // Türen/Fenster des Nachbarraums auf derselben Wand auch hier ausschneiden (ohne Türblatt/Glas)
         opsOf(r,j,B.L).forEach(o=>{ const cu=(o.u0+o.u1)/2, wx=B.a.x+B.u.x*cu, wz=B.a.z+B.u.z*cu, c=(wx-a.x)*u.x+(wz-a.z)*u.z;
-          if (c-o.w/2 < 0.02 || c+o.w/2 > L-0.02) return; ops.push({...o, u0:c-o.w/2, u1:c+o.w/2, ghost:true, photo:null}); }); });
+          if (c-o.w/2 < 0.02 || c+o.w/2 > L-0.02) return;
+          const own=ops.find(q=>!q.ghost && q.type===o.type && Math.abs((q.u0+q.u1)/2-c)<0.4);
+          if (own){ if (rooms.indexOf(r)<rooms.indexOf(el)) own.dupHide=true; return; }   // in beiden Räumen eingetragen: nur einmal ausschneiden/zeigen
+          ops.push({...o, u0:c-o.w/2, u1:c+o.w/2, ghost:true, photo:null}); }); });
+      const outZ = pt.length ? Math.min(...pt.map(q=>q.dist)) : depth;   // Außenseite (bzw. Wandfläche des Nachbarraums)
       ops.sort((x,y)=>x.u0-y.u0);
       const minH = (u0,u1) => profMinH(prS,u0,u1);
       // Umriss: Türen als Aussparung im Umriss (berühren den Boden), Fenster als Löcher
@@ -1778,7 +1814,7 @@ function build3D(){
       const M=new THREE.Matrix4().makeBasis(new THREE.Vector3(u.x,0,u.z), new THREE.Vector3(0,1,0), new THREE.Vector3(out.x,0,out.z)).setPosition(a.x,0,a.z);
       v3.walls.push({a, b, L, u, gaps:ops.filter(o=>o.type==='door').map(o=>[o.u0,o.u1])});
       const wm=new THREE.Mesh(geo,texMat(el.surf?.walls?.[i]||el.surf?.wall,mat.wall,{x0:0,y0:0,w:L,h:Math.max(...prS.map(p=>p.h))})); wm.applyMatrix4(M); g.add(wm); edges(geo,M);
-      ops.forEach(o=>{ if (o.ghost) return;
+      ops.forEach(o=>{ if (o.ghost || o.dupHide) return;
         const ph=o.photo && SK().tex?.[o.photo.id];
         let pmat=null; if (ph){ const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=ph.src; tx.colorSpace=THREE.SRGBColorSpace; pmat=new THREE.MeshStandardMaterial({map:tx, roughness:.6}); }
         if (o.type==='window' && o._top){ const pg=new THREE.PlaneGeometry(o.w,o._top-o._s0);
@@ -1787,7 +1823,7 @@ function build3D(){
           pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,depth/2); const gm=new THREE.Mesh(pg,pmat||mat.glass); gm.applyMatrix4(M); g.add(gm); }
         if (o.type==='door'){ // geöffnetes Türblatt
           const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05), lg=new THREE.BoxGeometry(0.04,h,o.w);
-          const hingeU=o.swing?o.u1:o.u0; lg.translate(0,h/2,-o.w/2); const lm=new THREE.Mesh(lg, pmat ? [pmat,pmat,mat.door,mat.door,mat.door,mat.door] : mat.door);
+          const hingeU=o.swing?o.u1:o.u0; lg.translate(0,h/2, o.out ? outZ+o.w/2 : -o.w/2); const lm=new THREE.Mesh(lg, pmat ? [pmat,pmat,mat.door,mat.door,mat.door,mat.door] : mat.door);
           const LM=new THREE.Matrix4().makeTranslation(hingeU,0,0); lm.applyMatrix4(LM); lm.applyMatrix4(M); g.add(lm); }
       });
       // Dachschräge als geneigte Fläche
