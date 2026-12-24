@@ -69,6 +69,9 @@
   #v3d{position:fixed;inset:0;z-index:20;background:#1d2321;display:flex;flex-direction:column}
   #v3host{flex:1;position:relative;overflow:hidden;min-height:0}
   #v3d{touch-action:none} #wv{touch-action:pan-y}
+  #crop{position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;display:flex;flex-direction:column;touch-action:pan-y}
+  #cropc{height:min(58vh,560px);flex:none;border-radius:0;border:0;background:#1d2321}
+  #cropPanel{margin:10px}
   #v3texPanel{position:absolute;left:8px;right:8px;bottom:8px;z-index:3;max-height:60%;overflow:auto;touch-action:pan-y;background:var(--card);border-radius:12px;padding:10px 12px;box-shadow:0 2px 12px rgba(0,0,0,.3)}
   .surf{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap} .surf b{min-width:70px}
   .thumb{width:46px;height:46px;border-radius:8px;border:1px solid var(--line);background:#f3efe6 center/cover no-repeat;flex:none}
@@ -241,6 +244,20 @@
     <button class="b sm" id="wvUndo" title="Rückgängig">↶</button><button class="b sm p" id="wvClose">Schließen</button></div>
   <canvas id="wvc"></canvas>
   <div class="card" id="wvPanel"></div>
+</div>
+<div id="crop" class="hidden">
+  <div class="wvbar" style="flex-wrap:wrap"><b>✂️ Ausschnitt</b><span style="flex:1"></span><button class="b sm" id="cropAll" title="Ganzes Bild verwenden">⤢ Alles</button><button class="b sm" id="cropCancel">Abbrechen</button><button class="b sm p" id="cropOk">Übernehmen</button></div>
+  <canvas id="cropc"></canvas>
+  <div class="card" id="cropPanel">
+    <p class="muted" style="margin:0 0 6px">Ziehe die 4 Ecken auf den Bereich, den du verwenden willst. Schräg fotografiert? Setze die Ecken auf echte Ecken (z. B. einer Fliese oder der ganzen Wand) – das Bild wird gerade gerückt.</p>
+    <label class="pf chk"><input type="radio" name="cmode" value="tile" checked><span><b>Ausschnitt wiederholen</b> – füllt die ganze Fläche mit dem Muster</span></label>
+    <div id="cropTile">
+      <label class="pf"><span>Breite des Ausschnitts in echt</span><input type="number" step="any" inputmode="decimal" id="cropW"><em id="cropUnit1">m</em></label>
+      <label class="pf"><span>Höhe in echt (optional)</span><input type="number" step="any" inputmode="decimal" id="cropH" placeholder="automatisch"><em id="cropUnit2">m</em></label>
+      <label class="pf chk"><input type="checkbox" id="cropSeam" checked><span>Nahtlos (Übergänge zwischen den Wiederholungen weich überblenden)</span></label>
+    </div>
+    <label class="pf chk"><input type="radio" name="cmode" value="stretch"><span><b>Auf die ganze Fläche ziehen</b> – z. B. wenn das Foto die ganze Wand / den ganzen Boden zeigt</span></label>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -1295,7 +1312,7 @@ function overlayClosed(){
   vpMeta.content=vpOrig;
   if (history.state?.ov===1) history.back();
 }
-addEventListener('popstate', ()=>{ if (v3?.run) close3D(true); if (wv) closeWall(true); });
+addEventListener('popstate', ()=>{ if (crop){ cropClose(null); history.pushState({ov:1},''); return; } if (v3?.run) close3D(true); if (wv) closeWall(true); });
 
 /* ================= 3D-Ansicht (three.js, wird erst bei Bedarf geladen) ================= */
 let v3=null;
@@ -1335,7 +1352,8 @@ function surfRow(label, key, sf, hint){
   const t=sf&&SK().tex?.[sf.id];
   return `<div class="surf"><b>${label}</b><span class="thumb" style="${t?`background-image:url(${t.src})`:''}"></span>
     <button class="b sm" data-tp="${key}">📷 ${t?'Anderes Bild':'Bild wählen'}</button>
-    ${t?`<label class="muted">Bild = <input type="number" step="any" inputmode="decimal" data-ts="${key}" value="${fromM(sf.size||1)}"> ${S.unit} breit</label><button class="b sm d" data-tr="${key}">✕</button>`:''}
+    ${t?`<select data-tm="${key}" style="width:auto"><option value="tile" ${sf.mode!=='stretch'?'selected':''}>wiederholen</option><option value="stretch" ${sf.mode==='stretch'?'selected':''}>ganze Fläche</option></select>
+      ${sf.mode==='stretch'?'':`<label class="muted">Bild = <input type="number" step="any" inputmode="decimal" data-ts="${key}" value="${fromM(sf.size||1)}"> ${S.unit} breit</label>`}<button class="b sm d" data-tr="${key}">✕</button>`:''}
     ${hint?`<span class="muted" style="flex-basis:100%">${hint}</span>`:''}</div>`;
 }
 function renderTexPanel(){
@@ -1359,6 +1377,7 @@ function texGC(){   // nicht mehr benutzte Bilder entfernen (auch Rückgängig-S
   const sk=SK(); if(!sk.tex) return; const used=JSON.stringify(sk.els)+(hist[sk.id]||[]).join('');
   Object.keys(sk.tex).forEach(id=>{ if(!used.includes(id)) delete sk.tex[id]; });
 }
+function fileImage(file){ return new Promise((res,rej)=>{ const url=URL.createObjectURL(file), img=new Image(); img.onload=()=>res(img); img.onerror=()=>rej(new Error('Bild nicht lesbar')); img.src=url; }); }
 function loadTexImage(file){
   return new Promise((res,rej)=>{ const url=URL.createObjectURL(file), img=new Image();
     img.onload=()=>{ const M=768, k=Math.min(1,M/Math.max(img.width,img.height)), c=document.createElement('canvas');
@@ -1370,8 +1389,11 @@ function texChanged(){ save(); if (v3?.run){ build3D(); renderTexPanel(); } if (
 $('#texFile').onchange = async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f||!texPick) return;
   const el=SK().els.find(x=>x.id===texPick.elId); if(!el) return;
-  try{ const t=await loadTexImage(f), id=uid(); (SK().tex ||= {})[id]=t;
-    pushHist(); texSet(el, texPick.key, {id, size:texGet(el,texPick.key)?.size || 1}); texGC();
+  const pick=texPick;
+  try{ const img=await fileImage(f), old=texGet(el,pick.key), r=await cropOpen(img, old); if(!r) return;
+    const id=uid(); (SK().tex ||= {})[id]=r.t;
+    pushHist(); const sf={id, size:r.size || old?.size || 1}; if (r.mode==='stretch') sf.mode='stretch';
+    texSet(el, pick.key, sf); texGC(); texPick=pick;
     if (texPick.key==='ceil' && v3 && !v3.ceil){ v3.ceil=true; upd3DButtons(); }
     texChanged(); toast('Bild übernommen'); }
   catch(err){ toast('⚠️ '+err.message); }
@@ -1384,6 +1406,7 @@ function texClick(e, elId){
   return true;
 }
 function texSize(e, elId){
+  const km=e.target.dataset.tm; if (km){ const el=SK().els.find(x=>x.id===elId), sf=el&&texGet(el,km); if(!sf) return; pushHist(); sf.mode=e.target.value; if(sf.mode!=='stretch') delete sf.mode; texChanged(); return; }
   const k=e.target.dataset.ts; if(!k) return; const el=SK().els.find(x=>x.id===elId), sf=el&&texGet(el,k);
   const v=parseFloat(String(e.target.value).replace(',','.')); if(!sf||!(v>0)) return;
   pushHist(); sf.size=toM(v); texChanged();
@@ -1391,6 +1414,96 @@ function texSize(e, elId){
 $('#v3tex').onclick = ()=>{ const p=$('#v3texPanel'); p.classList.toggle('hidden'); if(!p.classList.contains('hidden')) renderTexPanel(); };
 $('#v3texPanel').addEventListener('click', e=>{ if(e.target.id==='v3texClose'){ $('#v3texPanel').classList.add('hidden'); return; } texClick(e, texRoomId); });
 $('#v3texPanel').addEventListener('change', e=>{ if(e.target.id==='texRoom'){ texRoomId=e.target.value; renderTexPanel(); return; } texSize(e, texRoomId); });
+/* ---------- Ausschnitt-Editor: 4 Ecken im Foto wählen, Perspektive entzerren, nahtlos kacheln oder auf die ganze Fläche ziehen ---------- */
+let crop=null;   // {img, q:[4 Punkte in Bildpixeln], drag, done(res)}
+const cropc=$('#cropc'), cctx=cropc.getContext('2d');
+function cropOpen(img, preset){
+  return new Promise(done=>{
+    const W=img.naturalWidth, H=img.naturalHeight, m=0.15;
+    crop={img, q:[{x:W*m,y:H*m},{x:W*(1-m),y:H*m},{x:W*(1-m),y:H*(1-m)},{x:W*m,y:H*(1-m)}], drag:null, done};
+    $('#cropW').value = preset?.size ? fromM(preset.size) : fromM(1); $('#cropH').value='';
+    document.querySelector(`#crop input[name=cmode][value=${preset?.mode==='stretch'?'stretch':'tile'}]`).checked=true; cropMode();
+    $('#cropUnit1').textContent=$('#cropUnit2').textContent=S.unit;
+    $('#crop').classList.remove('hidden'); cropDraw();
+  });
+}
+function cropClose(res){ const c=crop; crop=null; $('#crop').classList.add('hidden'); c?.done(res||null); }
+function cropGeom(){
+  const W=cropc.clientWidth, Hc=cropc.clientHeight, iw=crop.img.naturalWidth, ih=crop.img.naturalHeight, s=Math.min((W-24)/iw,(Hc-24)/ih);
+  return {s, ox:(W-iw*s)/2, oy:(Hc-ih*s)/2};
+}
+function cropDraw(){
+  if (!crop) return;
+  const dpr=devicePixelRatio||1, W=cropc.clientWidth, H=cropc.clientHeight; cropc.width=W*dpr; cropc.height=H*dpr;
+  const c=cctx; c.setTransform(dpr,0,0,dpr,0,0); c.fillStyle='#1d2321'; c.fillRect(0,0,W,H);
+  const {s,ox,oy}=cropGeom(), P=q=>[ox+q.x*s, oy+q.y*s];
+  c.drawImage(crop.img, ox, oy, crop.img.naturalWidth*s, crop.img.naturalHeight*s);
+  c.beginPath(); c.rect(0,0,W,H); crop.q.forEach((q,i)=>{ const [x,y]=P(q); i?c.lineTo(x,y):c.moveTo(x,y); }); c.closePath();
+  c.fillStyle='rgba(0,0,0,.5)'; c.fill('evenodd');
+  c.beginPath(); crop.q.forEach((q,i)=>{ const [x,y]=P(q); i?c.lineTo(x,y):c.moveTo(x,y); }); c.closePath(); c.strokeStyle='#2fd39c'; c.lineWidth=2.5; c.stroke();
+  crop.q.forEach((q,i)=>{ const [x,y]=P(q); c.fillStyle=crop.drag===i?'#2fd39c':'rgba(255,255,255,.9)'; c.strokeStyle='#0f7a5c'; c.lineWidth=3;
+    c.beginPath(); c.arc(x,y,13,0,7); c.fill(); c.stroke(); c.fillStyle='#0f7a5c'; c.font='700 12px system-ui,sans-serif'; c.textAlign='center'; c.textBaseline='middle'; c.fillText(['↖','↗','↘','↙'][i],x,y); });
+}
+cropc.addEventListener('pointerdown', e=>{
+  if (!crop) return; const r=cropc.getBoundingClientRect(), {s,ox,oy}=cropGeom(), x=e.clientX-r.left, y=e.clientY-r.top;
+  let best=-1, bd=44; crop.q.forEach((q,i)=>{ const d=Math.hypot(ox+q.x*s-x, oy+q.y*s-y); if(d<bd){ bd=d; best=i; } });
+  if (best<0) return; crop.drag=best; cropc.setPointerCapture(e.pointerId); cropDraw();
+});
+cropc.addEventListener('pointermove', e=>{
+  if (crop?.drag==null) return; const r=cropc.getBoundingClientRect(), {s,ox,oy}=cropGeom();
+  const q=crop.q[crop.drag]; q.x=Math.min(crop.img.naturalWidth, Math.max(0,(e.clientX-r.left-ox)/s)); q.y=Math.min(crop.img.naturalHeight, Math.max(0,(e.clientY-r.top-oy)/s)); cropDraw();
+});
+const cropUp=()=>{ if(crop){ crop.drag=null; cropDraw(); } };
+cropc.addEventListener('pointerup', cropUp); cropc.addEventListener('pointercancel', cropUp);
+function cropMode(){ $('#cropTile').classList.toggle('hidden', document.querySelector('#crop input[name=cmode]:checked').value!=='tile'); }
+$('#crop').addEventListener('change', e=>{ if(e.target.name==='cmode') cropMode(); });
+$('#cropAll').onclick = ()=>{ const W=crop.img.naturalWidth, H=crop.img.naturalHeight; crop.q=[{x:0,y:0},{x:W,y:0},{x:W,y:H},{x:0,y:H}]; cropDraw(); };
+$('#cropCancel').onclick = ()=>cropClose(null);
+$('#cropOk').onclick = ()=>{
+  const mode=document.querySelector('#crop input[name=cmode]:checked').value, num=id=>{ const v=parseFloat(String($(id).value).replace(',','.')); return v>0?toM(v):null; };
+  const w=num('#cropW'), h=num('#cropH');
+  if (mode==='tile' && !w){ toast('Bitte eintragen, wie breit der Ausschnitt in echt ist'); $('#cropW').focus(); return; }
+  const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y), q=crop.q, wq=(d(q[0],q[1])+d(q[3],q[2]))/2, hq=(d(q[0],q[3])+d(q[1],q[2]))/2;
+  const aspect = mode==='tile' && h ? h/w : hq/(wq||1);
+  try{
+    const t=rectifyImage(crop.img, q, aspect, mode==='tile' && $('#cropSeam').checked);
+    cropClose({t, size: mode==='tile' ? w : null, mode});
+  }catch(err){ toast('⚠️ '+err.message); }
+};
+addEventListener('resize', ()=>{ if(crop) cropDraw(); });
+function rectifyImage(img, q, aspect, seam){
+  // Quellbild (max. 2048 px) einlesen
+  const k=Math.min(1,2048/Math.max(img.naturalWidth,img.naturalHeight)), sw=Math.round(img.naturalWidth*k), sh=Math.round(img.naturalHeight*k);
+  const sc=document.createElement('canvas'); sc.width=sw; sc.height=sh; const sx=sc.getContext('2d'); sx.drawImage(img,0,0,sw,sh);
+  const src=sx.getImageData(0,0,sw,sh).data, p=q.map(v=>({x:v.x*k, y:v.y*k}));
+  // Abbildung Einheitsquadrat -> Viereck (Projektivtransformation nach Heckbert)
+  const [p0,p1,p2,p3]=p, dx1=p1.x-p2.x, dx2=p3.x-p2.x, dx3=p0.x-p1.x+p2.x-p3.x, dy1=p1.y-p2.y, dy2=p3.y-p2.y, dy3=p0.y-p1.y+p2.y-p3.y;
+  let a,b,c,d,e,f,g=0,h=0;
+  const den=dx1*dy2-dx2*dy1;
+  if (Math.abs(dx3)<1e-9 && Math.abs(dy3)<1e-9 || Math.abs(den)<1e-9){ a=p1.x-p0.x; b=p3.x-p0.x; d=p1.y-p0.y; e=p3.y-p0.y; }
+  else { g=(dx3*dy2-dx2*dy3)/den; h=(dx1*dy3-dx3*dy1)/den; a=p1.x-p0.x+g*p1.x; b=p3.x-p0.x+h*p3.x; d=p1.y-p0.y+g*p1.y; e=p3.y-p0.y+h*p3.y; }
+  c=p0.x; f=p0.y;
+  // Zielgröße: längere Seite 768 px
+  const M=768; let W=M, H=Math.round(M*aspect); if (H>M){ H=M; W=Math.round(M/aspect); } W=Math.max(16,W); H=Math.max(16,H);
+  const out=new ImageData(W,H), o=out.data;
+  for (let y=0;y<H;y++){ const v=(y+.5)/H;
+    for (let x=0;x<W;x++){ const u=(x+.5)/W, z=g*u+h*v+1, X=(a*u+b*v+c)/z, Y=(d*u+e*v+f)/z;
+      const x0=Math.max(0,Math.min(sw-2,Math.floor(X))), y0=Math.max(0,Math.min(sh-2,Math.floor(Y))), fx=Math.max(0,Math.min(1,X-x0)), fy=Math.max(0,Math.min(1,Y-y0));
+      const i00=(y0*sw+x0)*4, i10=i00+4, i01=i00+sw*4, i11=i01+4, j=(y*W+x)*4;
+      for (let ch=0;ch<3;ch++) o[j+ch]=(src[i00+ch]*(1-fx)+src[i10+ch]*fx)*(1-fy)+(src[i01+ch]*(1-fx)+src[i11+ch]*fx)*fy;
+      o[j+3]=255; } }
+  if (seam) makeSeamless(out);
+  const oc=document.createElement('canvas'); oc.width=W; oc.height=H; oc.getContext('2d').putImageData(out,0,0);
+  return {src:oc.toDataURL('image/jpeg',0.85), w:W, h:H};
+}
+function makeSeamless(im){   // Ränder überblenden: Bild mit seiner um die Hälfte verschobenen Kopie mischen
+  const W=im.width, H=im.height, s=im.data, cp=new Uint8ClampedArray(s), bx=W*0.25, by=H*0.25;
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+    const wgt=Math.min(1, Math.min(x,W-1-x)/bx, Math.min(y,H-1-y)/by), sx2=(x+(W>>1))%W, sy2=(y+(H>>1))%H, j=(y*W+x)*4, k=(sy2*W+sx2)*4;
+    for (let ch=0;ch<3;ch++) s[j+ch]=cp[j+ch]*wgt+cp[k+ch]*(1-wgt);
+  }
+}
+
 function upd3DButtons(){ $('#v3rot').textContent = v3.ctl.autoRotate ? '⏸ Drehung' : '▶ Drehung'; $('#v3ceil').textContent = (v3.ceil?'☑':'☐')+' Decke'; }
 function build3D(){
   const {THREE,scene}=v3;
@@ -1402,13 +1515,15 @@ function build3D(){
   const all=rooms.flatMap(r=>r.pts), cx=(Math.min(...all.map(p=>p.x))+Math.max(...all.map(p=>p.x)))/2, cz=(Math.min(...all.map(p=>p.y))+Math.max(...all.map(p=>p.y)))/2;
   const P=p=>({x:(p.x-cx)*m, z:(p.y-cz)*m});
   const D=THREE.DoubleSide;
-  const texMat = (sf, base) => {   // Material mit Bild als Oberfläche, in echter Größe gekachelt
+  const texMat = (sf, base, ext) => {   // Material mit Bild: in echter Größe gekachelt oder auf die Fläche (ext) gezogen
     const t=sf && SK().tex?.[sf.id]; if(!t) return base;
-    const key=sf.id+'|'+(sf.size||1); v3.mats ||= {};
+    const st = sf.mode==='stretch' && ext;
+    const key=sf.id+'|'+(st ? 'S'+[ext.x0,ext.y0,ext.w,ext.h].map(v=>v.toFixed(3)).join(',') : (sf.size||1)); v3.mats ||= {};
     if (!v3.mats[key]){
       const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=t.src;
-      tx.wrapS=tx.wrapT=THREE.RepeatWrapping; tx.colorSpace=THREE.SRGBColorSpace; tx.anisotropy=4;
-      const w=sf.size||1, h=w*(t.h/t.w); tx.repeat.set(1/w,1/h);
+      tx.colorSpace=THREE.SRGBColorSpace; tx.anisotropy=4;
+      if (st){ tx.wrapS=tx.wrapT=THREE.ClampToEdgeWrapping; tx.repeat.set(1/ext.w,1/ext.h); tx.offset.set(-ext.x0/ext.w,-ext.y0/ext.h); }
+      else { tx.wrapS=tx.wrapT=THREE.RepeatWrapping; const w=sf.size||1, h=w*(t.h/t.w); tx.repeat.set(1/w,1/h); }
       v3.mats[key]=new THREE.MeshStandardMaterial({map:tx, side:D, roughness:.85});
     }
     return v3.mats[key];
@@ -1421,12 +1536,13 @@ function build3D(){
     ceil:new THREE.MeshStandardMaterial({color:0xffffff, side:D, transparent:true, opacity:.35}),
     edge:new THREE.LineBasicMaterial({color:0x4a514e}) };
   const edges=(geo,matrix)=>{ const l=new THREE.LineSegments(new THREE.EdgesGeometry(geo,25),mat.edge); if(matrix) l.applyMatrix4(matrix); g.add(l); };
+  const extOf = (xs,ys) => { const x0=Math.min(...xs), y0=Math.min(...ys); return {x0, y0, w:Math.max(1e-3,Math.max(...xs)-x0), h:Math.max(1e-3,Math.max(...ys)-y0)}; };
   const T=0.12;   // Wanddicke im Modell (nur Darstellung)
   rooms.forEach(el=>{
     const n=el.pts.length, H=el.height ?? 2.5, hAt=i=>{ const v=hAtFn(el)(i); return v ?? H; }, pts=el.pts.map(P);
     // Boden
     const fs=new THREE.Shape(pts.map(q=>new THREE.Vector2(q.x,-q.z))), fg=new THREE.ShapeGeometry(fs); fg.rotateX(-Math.PI/2);
-    g.add(new THREE.Mesh(fg,texMat(el.surf?.floor,mat.floor)));
+    g.add(new THREE.Mesh(fg,texMat(el.surf?.floor,mat.floor,extOf(pts.map(q=>q.x),pts.map(q=>-q.z)))));
     // Wände mit Tür-Aussparungen und Fensteröffnungen
     for (let i=0;i<n;i++){
       const a=pts[i], b=pts[(i+1)%n], L=Math.hypot(b.x-a.x,b.z-a.z); if(L<1e-6) continue;
@@ -1444,7 +1560,7 @@ function build3D(){
         const hole=new THREE.Path([[o.u0,s0],[o.u1,s0],[o.u1,top],[o.u0,top]].map(([x,y])=>new THREE.Vector2(x,y))); shape.holes.push(hole); o._s0=s0; o._top=top; });
       const geo=new THREE.ExtrudeGeometry(shape,{depth:T, bevelEnabled:false});
       const M=new THREE.Matrix4().makeBasis(new THREE.Vector3(u.x,0,u.z), new THREE.Vector3(0,1,0), new THREE.Vector3(out.x,0,out.z)).setPosition(a.x,0,a.z);
-      const wm=new THREE.Mesh(geo,texMat(el.surf?.walls?.[i]||el.surf?.wall,mat.wall)); wm.applyMatrix4(M); g.add(wm); edges(geo,M);
+      const wm=new THREE.Mesh(geo,texMat(el.surf?.walls?.[i]||el.surf?.wall,mat.wall,{x0:0,y0:0,w:L,h:Math.max(...prS.map(p=>p.h))})); wm.applyMatrix4(M); g.add(wm); edges(geo,M);
       ops.forEach(o=>{
         if (o.type==='window' && o._top){ const pg=new THREE.PlaneGeometry(o.w,o._top-o._s0); pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,T/2); const gm=new THREE.Mesh(pg,mat.glass); gm.applyMatrix4(M); g.add(gm); }
         if (o.type==='door'){ // geöffnetes Türblatt
@@ -1457,7 +1573,7 @@ function build3D(){
         const k=Math.min(sl.k,hw), d=sl.d*1, q=[[a.x,k,a.z],[b.x,k,b.z],[b.x+nin.x*d,hw,b.z+nin.y*d],[a.x+nin.x*d,hw,a.z+nin.y*d]];
         const sg=new THREE.BufferGeometry(); sg.setAttribute('position',new THREE.Float32BufferAttribute(q.flat(),3)); sg.setIndex([0,1,2,0,2,3]); sg.computeVertexNormals();
         const sw=Math.hypot(d,hw-k); sg.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,L,0,L,sw,0,sw],2));   // Bildkoordinaten in Metern
-        g.add(new THREE.Mesh(sg,texMat(el.surf?.ceil,mat.slope))); edges(sg);
+        g.add(new THREE.Mesh(sg,texMat(el.surf?.ceil,mat.slope,{x0:0,y0:0,w:L,h:sw}))); edges(sg);
       }
     }
     // Decke (ein-/ausblendbar): Fächer über die Ecken mit ihren Deckenhöhen; bei Dachschrägen nur der flache Teil (Näherung: Ecken nach innen versetzt)
@@ -1469,7 +1585,7 @@ function build3D(){
     cg.setAttribute('uv',new THREE.Float32BufferAttribute(cpts.flatMap(q=>[q[0],q[2]]),2));
     let cmat=mat.ceil;
     if (el.surf?.ceil && SK().tex?.[el.surf.ceil.id]){   // Deckenbild: nur von unten sichtbar, damit man von oben in den Raum schauen kann
-      const up=cg.attributes.normal.getY(0)>0; cmat=texMat(el.surf.ceil,mat.ceil).clone(); cmat.side=up?THREE.BackSide:THREE.FrontSide; }
+      const up=cg.attributes.normal.getY(0)>0; cmat=texMat(el.surf.ceil,mat.ceil,extOf(cpts.map(q=>q[0]),cpts.map(q=>q[2]))).clone(); cmat.side=up?THREE.BackSide:THREE.FrontSide; }
     const cm=new THREE.Mesh(cg,cmat); cm.userData.ceil=true; cm.visible=v3.ceil; g.add(cm);
     // Raumname als Schild
     const r=roomCalc(el), txt=(el.name||'Raum')+(r.A!=null?' · '+fmt(r.living!=null&&(r.hasSlope||r.varied)?r.living:r.A,'area'):'');
@@ -1557,8 +1673,11 @@ function wvDraw(){
   c.beginPath(); c.moveTo(X(0),Y(0)); c.lineTo(X(L),Y(0)); for (let j=pr.length-1;j>=0;j--) c.lineTo(X(pr[j].u),Y(pr[j].h)); c.closePath();
   c.fillStyle='#f3efe6'; c.fill();
   const sf=g.el.surf?.walls?.[g.i]||g.el.surf?.wall, ti=sf&&texImg(sf.id);
-  if (ti?.complete && ti.naturalWidth){ const pt=c.createPattern(ti,'repeat'), k=(sf.size||1)*s/ti.naturalWidth;
-    pt.setTransform(new DOMMatrix([k,0,0,k,X(0),Y(0)])); c.save(); c.globalAlpha=.9; c.fillStyle=pt; c.fill(); c.restore(); }
+  if (ti?.complete && ti.naturalWidth){
+    c.save(); c.globalAlpha=.9;
+    if (sf.mode==='stretch'){ const hm=Math.max(...pr.map(p=>p.h)); c.clip(); c.drawImage(ti, X(0), Y(hm), L*s, hm*s); }
+    else { const pt=c.createPattern(ti,'repeat'), k=(sf.size||1)*s/ti.naturalWidth; pt.setTransform(new DOMMatrix([k,0,0,k,X(0),Y(0)])); c.fillStyle=pt; c.fill(); }
+    c.restore(); }
   c.strokeStyle='#1d2321'; c.lineWidth=2; c.stroke();
   // Schrägen hervorheben + Neigung
   c.font='600 12px system-ui,sans-serif'; c.textBaseline='middle'; const angLbl=[];
@@ -1716,7 +1835,7 @@ $('#wvPanel').addEventListener('focusin', e=>{ if (e.target.type==='number' && e
 $('#wvPanel').addEventListener('input', e=>wvApply(e.target));
 $('#wvPanel').addEventListener('change', e=>{
   const el=wvEl(); if(!el) return;
-  if (e.target.dataset.ts){ texSize(e, el.id); return; }
+  if (e.target.dataset.ts || e.target.dataset.tm){ texSize(e, el.id); return; }
   if (e.target.dataset.k==='wl') applyScale(el);
   save(); draw(); const k=e.target.dataset.k; wvRender(); const inp=$(`#wvPanel [data-k="${k}"]`); if (inp) wvMark(inp);
 });
