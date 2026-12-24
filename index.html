@@ -231,7 +231,7 @@
 </main>
 <div id="v3d" class="hidden">
   <div class="v3bar"><b>🧊 3D-Ansicht</b><span style="flex:1"></span>
-    <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3fit">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
+    <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3in" title="Blick aus dem Raum">🚶 Innen</button><button class="b sm" id="v3fit" title="Von außen, alles zeigen">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
   <div id="v3host"><button class="b ovx" id="v3x" title="3D-Ansicht schließen">✕</button><div id="v3texPanel" class="hidden"></div></div>
   <input type="file" accept="image/*" id="texFile" hidden>
   <p class="v3hint">Ein Finger ziehen = drehen · zwei Finger = zoomen/verschieben · Maus: links drehen, Rad zoomen, rechts verschieben</p>
@@ -1345,6 +1345,7 @@ function renderTexPanel(){
   $('#v3texPanel').innerHTML=`<div class="row" style="justify-content:space-between"><b>🎨 Oberflächen aus Bildern</b><button class="b sm" id="v3texClose">Fertig</button></div>
     ${rooms.length>1?`<label class="pf"><span>Raum</span><select id="texRoom">${rooms.map(r=>`<option value="${r.id}" ${r.id===el.id?'selected':''}>${esc(r.name||'Raum')}</option>`).join('')}</select></label>`:''}
     ${surfRow('Boden','floor',sf.floor)}
+    ${surfRow('Decke','ceil',sf.ceil,'Gilt auch für Dachschrägen. Die Decke einblenden mit „☑ Decke“ – sie ist von innen bzw. unten zu sehen, von oben schaust du weiter in den Raum.')}
     ${surfRow('Wände','wall',sf.wall, Object.keys(sf.walls||{}).length?'Einzelne Wände haben eigene Bilder (Wandansicht).':'Eigenes Bild für eine einzelne Wand: in der Wandansicht.')}
     <p class="muted" style="margin:4px 0 0">Tipp: Boden oder Wand möglichst gerade von vorne fotografieren. Die Breite gibt an, wie viel vom echten Boden/Wand das Bild zeigt (z. B. 1 m) – danach wird es gekachelt.</p>`;
 }
@@ -1370,7 +1371,9 @@ $('#texFile').onchange = async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f||!texPick) return;
   const el=SK().els.find(x=>x.id===texPick.elId); if(!el) return;
   try{ const t=await loadTexImage(f), id=uid(); (SK().tex ||= {})[id]=t;
-    pushHist(); texSet(el, texPick.key, {id, size:texGet(el,texPick.key)?.size || 1}); texGC(); texChanged(); toast('Bild übernommen'); }
+    pushHist(); texSet(el, texPick.key, {id, size:texGet(el,texPick.key)?.size || 1}); texGC();
+    if (texPick.key==='ceil' && v3 && !v3.ceil){ v3.ceil=true; upd3DButtons(); }
+    texChanged(); toast('Bild übernommen'); }
   catch(err){ toast('⚠️ '+err.message); }
 };
 function texClick(e, elId){
@@ -1453,7 +1456,8 @@ function build3D(){
       if (sl && sl.k!=null && sl.d!=null){
         const k=Math.min(sl.k,hw), d=sl.d*1, q=[[a.x,k,a.z],[b.x,k,b.z],[b.x+nin.x*d,hw,b.z+nin.y*d],[a.x+nin.x*d,hw,a.z+nin.y*d]];
         const sg=new THREE.BufferGeometry(); sg.setAttribute('position',new THREE.Float32BufferAttribute(q.flat(),3)); sg.setIndex([0,1,2,0,2,3]); sg.computeVertexNormals();
-        g.add(new THREE.Mesh(sg,mat.slope)); edges(sg);
+        const sw=Math.hypot(d,hw-k); sg.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,L,0,L,sw,0,sw],2));   // Bildkoordinaten in Metern
+        g.add(new THREE.Mesh(sg,texMat(el.surf?.ceil,mat.slope))); edges(sg);
       }
     }
     // Decke (ein-/ausblendbar): Fächer über die Ecken mit ihren Deckenhöhen; bei Dachschrägen nur der flache Teil (Näherung: Ecken nach innen versetzt)
@@ -1462,7 +1466,11 @@ function build3D(){
       return [x,hAt(i),z]; });
     const cg=new THREE.BufferGeometry(); cg.setAttribute('position',new THREE.Float32BufferAttribute(cpts.flat(),3));
     const idx=[]; for(let i=1;i<n-1;i++) idx.push(0,i,i+1); cg.setIndex(idx); cg.computeVertexNormals();
-    const cm=new THREE.Mesh(cg,mat.ceil); cm.userData.ceil=true; cm.visible=v3.ceil; g.add(cm);
+    cg.setAttribute('uv',new THREE.Float32BufferAttribute(cpts.flatMap(q=>[q[0],q[2]]),2));
+    let cmat=mat.ceil;
+    if (el.surf?.ceil && SK().tex?.[el.surf.ceil.id]){   // Deckenbild: nur von unten sichtbar, damit man von oben in den Raum schauen kann
+      const up=cg.attributes.normal.getY(0)>0; cmat=texMat(el.surf.ceil,mat.ceil).clone(); cmat.side=up?THREE.BackSide:THREE.FrontSide; }
+    const cm=new THREE.Mesh(cg,cmat); cm.userData.ceil=true; cm.visible=v3.ceil; g.add(cm);
     // Raumname als Schild
     const r=roomCalc(el), txt=(el.name||'Raum')+(r.A!=null?' · '+fmt(r.living!=null&&(r.hasSlope||r.varied)?r.living:r.A,'area'):'');
     const c=document.createElement('canvas'); c.width=512; c.height=96; const x=c.getContext('2d');
@@ -1495,6 +1503,13 @@ $('#v3x').onclick = ()=>close3D();
 $('#v3rot').onclick = ()=>{ v3.ctl.autoRotate=!v3.ctl.autoRotate; upd3DButtons(); };
 $('#v3ceil').onclick = ()=>{ v3.ceil=!v3.ceil; v3.group.traverse(o=>{ if(o.userData.ceil) o.visible=v3.ceil; }); upd3DButtons(); };
 $('#v3fit').onclick = ()=> fit3D();
+$('#v3in').onclick = ()=>{   // Standpunkt im Raum: Augenhöhe, Blick reihum (drehen = umschauen)
+  const {THREE}=v3, box=new THREE.Box3(); v3.group.children.forEach(o=>{ if(!(o instanceof THREE.GridHelper) && !(o instanceof THREE.Sprite)) box.expandByObject(o); });
+  const c=box.getCenter(new THREE.Vector3()), sz=box.getSize(new THREE.Vector3()), r=Math.min(sz.x,sz.z)*0.18;
+  v3.ctl.autoRotate=false; v3.ctl.target.set(c.x,1.55,c.z); v3.cam.position.set(c.x+r,1.45,c.z+r); v3.ctl.update(); upd3DButtons();
+  if (!v3.ceil){ v3.ceil=true; v3.group.traverse(o=>{ if(o.userData.ceil) o.visible=true; }); upd3DButtons(); }
+  toast('Innenansicht – mit einem Finger umschauen, ⤢ für außen');
+};
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && v3?.run) close3D(); });
 
 /* ================= Wandansicht (Frontansicht einer einzelnen Wand) ================= */
