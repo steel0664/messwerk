@@ -859,7 +859,9 @@ function renderPanel(focusFirst){
   if (s.type==='obj') h=`<b>📦 Objekt</b>
       <label class="pf"><span>Name</span><input data-k="label" list="objNames" value="${esc(s.el.name||'')}"></label>
       <datalist id="objNames">${['Schrank','Bett','Sofa','Tisch','Kommode','Regal','Küchenzeile','Heizkörper','Badewanne','Dusche','WC','Waschbecken','Kamin','Treppe','Säule'].map(n=>`<option value="${n}">`).join('')}</datalist>
-      ${numField('Breite','objw',s.el.w)}${numField('Tiefe','objd',s.el.d)}${numField('Höhe','objh',s.el.h)}
+      <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
+      ${numField('Breite','objw',s.el.w)}${numField('Tiefe','objd',s.el.d)}${numField('Höhe','objh',s.el.h)}${numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)}
+      <div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button></div>
       <div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
       ${surfRow('Foto','front',s.el.surf?.front,'Vorderseite des Möbels fotografieren und im Ausschnitt die 4 Ecken auf die Möbelecken setzen – erscheint in der 3D-Ansicht. Die Seiten bekommen die Farbe aus dem Foto.',true)}`;
   else if (s.type==='text') h=`<b>🔤 Notiz</b><label class="pf"><span>Text</span><input data-k="label" value="${esc(s.el.label)}"></label>`;
@@ -887,7 +889,8 @@ function renderPanel(focusFirst){
              return g.length===n ? `<p class="muted" style="margin:2px 0">Winkelsumme ${g.reduce((a,b)=>a+b,0).toLocaleString('de-DE')}° (soll ${soll}°)${Math.abs(g.reduce((a,b)=>a+b,0)-soll)>0.5?' ⚠️':' ✅'}</p>` : `<p class="muted" style="margin:2px 0">${rightOn(s.el)?'Leere Ecken sind rechtwinklig (90°, einspringende Ecken 270°).':'Leere Ecken übernehmen den gezeichneten Winkel.'} Summe aller Innenwinkel: ${soll}°.</p>`; })() : ''}
       ${SK().bg?'':`<label class="pf chk"><input type="checkbox" data-k="rightAngles" ${rightOn(s.el)?'checked':''}><span>Ecken rechtwinklig (90°), außer selbst eingetragene Winkel</span></label>`}
       ${SK().bg?'':`<label class="pf chk"><input type="checkbox" data-k="autoScale" ${s.el.autoScale!==false?'checked':''}><span>Maßstäblich (Form an die Messwerte anpassen)</span></label>`}
-      <p class="muted" style="margin:4px 0">${r.missing.length?'Fehlt noch: '+r.missing.join(', '):'✅ Alle Maße vorhanden – Auswertung unten.'}</p>`;
+      <p class="muted" style="margin:4px 0">${r.missing.length?'Fehlt noch: '+r.missing.join(', '):'✅ Alle Maße vorhanden – Auswertung unten.'}</p>
+      ${dockPanel(s.el)}`;
   }
   else if (s.type==='open'){
     const o=s.o, isW=o.type==='window';
@@ -910,6 +913,7 @@ function markFocus(inp){
 }
 function applyPanel(inp){
   const k=inp.dataset.k, s=skSelected; if(!s||!k) return;
+  if (/^dk/.test(k)){ if(k==='dkGap'||k==='dkOff'){ const v=parseFloat(String(inp.value).replace(',','.')); dockUI[k==='dkGap'?'gap':'off']=isNaN(v)?null:toM(v); } return; }
   if (histInp!==inp){ pushHist(); histInp=inp; }   // ein Rückgängig-Schritt pro bearbeitetem Feld
   const v=parseFloat(String(inp.value).replace(',','.')), num = isNaN(v)?null:toM(v);
   switch(k){
@@ -917,6 +921,7 @@ function applyPanel(inp){
     case 'objw': s.el.w=num; break;
     case 'objd': s.el.d=num; break;
     case 'objh': s.el.h=num; break;
+    case 'objz': s.el.z=num||0; break;
     case 'value': s.el.value=num; break;
     case 'seg': s.el.vals[s.i]=num; break;
     case 'knee': s.el.slopes[s.i].k=num; break;
@@ -936,6 +941,7 @@ function applyPanel(inp){
 $('#skPanel').addEventListener('focusin', e=>{ if(e.target.type==='number' && !e.target.dataset.deg) markFocus(e.target); });
 $('#skPanel').addEventListener('input', e=>{ if(e.target.type!=='checkbox') applyPanel(e.target); });
 $('#skPanel').addEventListener('change', e=>{
+  if (/^dk(I|To|J)$/.test(e.target.dataset.k||'')){ const k=e.target.dataset.k; dockUI[k==='dkI'?'i':k==='dkTo'?'to':'j']=e.target.value; dockUI.open=true; if(k==='dkTo') dockUI.j=null; renderPanel(); return; }
   if (e.target.dataset.k==='seg'){ applyScale(skSelected.el); save(); draw(); return; }
   if (e.target.dataset.k==='value' && skSelected.type==='line'){ scaleLine(skSelected.el); save(); draw(); return; }
   if (e.target.dataset.k==='autoScale'){ const s=skSelected; pushHist(); s.el.autoScale=e.target.checked; if(s.el.autoScale) applyScale(s.el); save(); draw(); return; }
@@ -958,6 +964,11 @@ $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
+  if (a==='tpl'){ const t=OBJ_TPL[e.target.dataset.t]; pushHist(); Object.assign(s.el,{name:t.name,w:t.w,d:t.d,h:t.h,z:t.z}); objToWall(s.el,true); save(); renderPanel(); draw(); return; }
+  if (a==='toWall'){ pushHist(); if(!objToWall(s.el)) toast('Keine Wand in der Nähe gefunden'); save(); renderPanel(); draw(); return; }
+  if (a==='dock'){ doDock(s.el); return; }
+  if (a==='undock'){ pushHist(); delete s.el.dock; save(); renderPanel(); return; }
+  if (a==='imp'){ importRoom(e.target.dataset.id); return; }
   if (a==='rotL'||a==='rot90'||a==='rotR'){ s.el.rot=(((s.el.rot||0)+({rotL:-15,rot90:90,rotR:15})[a])%360+360)%360; save(); renderPanel(); draw(); return; }
   if (a==='addDoor'||a==='addWin'){
     const o = a==='addDoor' ? {id:uid(),type:'door',i:s.i,t:0.5,w:0.885,h:2.01,swing:false} : {id:uid(),type:'window',i:s.i,t:0.5,w:1.01,h:1.26,sill:0.9};
@@ -976,6 +987,104 @@ $('#skPanel').addEventListener('click', e=>{
     skSelected=null; save(); renderPanel(); draw();
   }
 });
+
+/* ---------- Vorlagen für Wandobjekte ---------- */
+const OBJ_TPL = {
+  hk:  {ic:'♨️', name:'Heizkörper',   w:1.0,  d:0.10, h:0.60, z:0.15, wall:true},
+  sd:  {ic:'🔌', name:'Steckdose',    w:0.08, d:0.04, h:0.08, z:0.30, wall:true},
+  sd2: {ic:'🔌', name:'Doppelsteckdose', w:0.15, d:0.04, h:0.08, z:0.30, wall:true},
+  ls:  {ic:'💡', name:'Lichtschalter', w:0.08, d:0.04, h:0.08, z:1.05, wall:true},
+};
+// Objekt mit der Rückseite an die nächste Wand stellen (Vorderseite zeigt in den Raum)
+function objToWall(el, quiet){
+  const c=el.pts[0]; let best=null;
+  for (const r of SK().els){ if(r.type!=='poly'||!r.closed) continue; const n=r.pts.length;
+    for (let i=0;i<n;i++){ const [a,b]=segPts(r,i), dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy||1, t=Math.max(0,Math.min(1,((c.x-a.x)*dx+(c.y-a.y)*dy)/L2));
+      const q={x:a.x+dx*t,y:a.y+dy*t}, dist=Math.hypot(c.x-q.x,c.y-q.y); if(!best||dist<best.dist) best={r,i,q,t,dist}; } }
+  if (!best) return false;
+  const ppm=roomPPM(best.r)||SK().ppm||60; if (best.dist > Math.max(1.5*ppm, 80)) { if(!quiet) return false; return false; }
+  const nin=inNormal(best.r,best.i), [a,b]=segPts(best.r,best.i), Lp=Math.hypot(b.x-a.x,b.y-a.y), hw=(el.w||0.5)*ppm/2;
+  const t=Math.max(Math.min(best.t, 1-hw/Lp), hw/Lp), q={x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t};
+  el.rot = ((Math.atan2(-nin.x, nin.y)*180/Math.PI)%360+360)%360;
+  el.pts=[{x:q.x+nin.x*(el.d||0.1)*ppm/2, y:q.y+nin.y*(el.d||0.1)*ppm/2}];
+  if(!quiet) toast('An Wand '+(best.i+1)+' · '+(best.r.name||'Raum')+' gesetzt');
+  return true;
+}
+
+/* ---------- Räume einer Etage verbinden ---------- */
+let dockUI={el:null};
+function dockState(el){
+  if (dockUI.el!==el.id) dockUI={el:el.id, i:el.dock?.i??0, to:el.dock?.to??null, j:el.dock?.j??null, gap:el.dock?.gap??0.12, off:el.dock?.off??0};
+  return dockUI;
+}
+function dockPanel(el){
+  if (SK().bg) return '';
+  const others=SK().els.filter(r=>r.type==='poly'&&r.closed&&r!==el), d=dockState(el);
+  const p=P(), imp=p.sketches.filter(k=>k!==SK()).flatMap(k=>k.els.filter(r=>r.type==='poly'&&r.closed).map(r=>({k,r})));
+  let h=`<details class="dock" ${others.length&&(el.dock||dockUI.open)?'open':''}><summary><b>🔗 Mit anderem Raum verbinden (Etage)</b></summary>`;
+  if (others.length){
+    if (!others.some(r=>r.id===d.to)) d.to=others[0].id;
+    const B=others.find(r=>r.id===d.to); if (d.j==null || +d.j>=B.pts.length) d.j=0;
+    const wl=(r,i)=>`Wand ${i+1}`+(r.vals[i]>0?' ('+fmt(r.vals[i])+')':'');
+    h+=`<p class="muted" style="margin:4px 0">Wähle die Wand dieses Raums und die Wand des Nachbarraums, an der er anliegt. Der Raum wird gedreht und daneben gesetzt.</p>
+      <label class="pf"><span>Wand dieses Raums</span><select data-k="dkI">${el.pts.map((_,i)=>`<option value="${i}" ${+d.i===i?'selected':''}>${wl(el,i)}</option>`).join('')}</select></label>
+      <label class="pf"><span>Nachbarraum</span><select data-k="dkTo">${others.map(r=>`<option value="${r.id}" ${r.id===d.to?'selected':''}>${esc(r.name||'Raum')}</option>`).join('')}</select></label>
+      <label class="pf"><span>Wand im Nachbarraum</span><select data-k="dkJ">${B.pts.map((_,i)=>`<option value="${i}" ${+d.j===i?'selected':''}>${wl(B,i)}</option>`).join('')}</select></label>
+      ${numField('Wandstärke dazwischen','dkGap',d.gap)}
+      ${numField(`Versatz ab Ecke ${+d.j+1} von „${esc(B.name||'Raum')}“`,'dkOff',d.off)}
+      <div class="row" style="margin-top:4px"><button class="b sm p" data-a="dock">🔗 Andocken</button>${el.dock?'<button class="b sm" data-a="undock">Verbindung lösen</button>':''}</div>
+      <p class="muted" style="margin:4px 0">Türen auf der gemeinsamen Wand werden in der 3D-Ansicht in beiden Räumen als Durchgang ausgeschnitten.</p>`;
+  } else h+=`<p class="muted" style="margin:4px 0">Zeichne weitere Räume in diese Skizze oder hole sie aus einer anderen Skizze, um sie zu verbinden.</p>`;
+  if (imp.length) h+=`<p style="margin:6px 0 2px"><b>📥 Raum aus anderer Skizze holen</b></p><div class="row">${imp.map(({k,r})=>`<button class="b sm" data-a="imp" data-id="${k.id}:${r.id}">📥 ${esc(r.name||'Raum')} · ${esc(k.name||'Skizze')}</button>`).join('')}</div>`;
+  return h+'</details>';
+}
+const ctrOf = pts => pts.reduce((a,q)=>({x:a.x+q.x/pts.length,y:a.y+q.y/pts.length}),{x:0,y:0});
+// Raum (und die Objekte darin) mit einer Abbildung p → f(p) bewegen; dθ in Radiant für Objektdrehungen
+function moveRoom(el, f, dth=0){
+  const objs=SK().els.filter(o=>o.type==='obj' && inPoly(o.pts[0],el.pts));
+  el.pts=el.pts.map(f);
+  objs.forEach(o=>{ o.pts=o.pts.map(f); o.rot=(((o.rot||0)+dth*180/Math.PI)%360+360)%360; });
+}
+function dockApply(A){
+  const dk=A.dock, B=SK().els.find(r=>r.id===dk.to); if(!B) return false;
+  const ppmB=roomPPM(B)||SK().ppm||60, ppmA=roomPPM(A)||ppmB, f=ppmB/ppmA, c0=ctrOf(A.pts);
+  if (Math.abs(f-1)>1e-4) moveRoom(A, q=>({x:c0.x+(q.x-c0.x)*f, y:c0.y+(q.y-c0.y)*f}));
+  const oA=inNormal(A,dk.i), oB=inNormal(B,dk.j);   // Innennormalen: A soll außen an B liegen → nA = oB (gleiche Richtung wie Innen von B nach außen gespiegelt)
+  // Außen von A muss zur Außenseite von B zeigen, d. h. -oA = oB  →  oA = -oB
+  const th=Math.atan2(-oB.y,-oB.x)-Math.atan2(oA.y,oA.x), co=Math.cos(th), si=Math.sin(th), c1=ctrOf(A.pts);
+  moveRoom(A, q=>({x:c1.x+(q.x-c1.x)*co-(q.y-c1.y)*si, y:c1.y+(q.x-c1.x)*si+(q.y-c1.y)*co}), th);
+  const [ba,bb]=segPts(B,dk.j), LB=Math.hypot(bb.x-ba.x,bb.y-ba.y)||1, ub={x:(bb.x-ba.x)/LB, y:(bb.y-ba.y)/LB};
+  const [a1,a2]=segPts(A,dk.i), t1=(a1.x-ba.x)*ub.x+(a1.y-ba.y)*ub.y, t2=(a2.x-ba.x)*ub.x+(a2.y-ba.y)*ub.y, pm=t1<=t2?a1:a2;
+  const out={x:-oB.x,y:-oB.y}, tgt={x:ba.x+ub.x*(dk.off||0)*ppmB+out.x*(dk.gap||0)*ppmB, y:ba.y+ub.y*(dk.off||0)*ppmB+out.y*(dk.gap||0)*ppmB};
+  const dx=tgt.x-pm.x, dy=tgt.y-pm.y; moveRoom(A, q=>({x:q.x+dx, y:q.y+dy}));
+  return true;
+}
+function doDock(A){
+  const d=dockState(A); if(!d.to) return;
+  pushHist(); A.dock={to:d.to, i:+d.i, j:+d.j, gap:d.gap??0.12, off:d.off??0}; dockUI.open=true;
+  if (dockApply(A)){ toast('Raum angedockt'); save(); renderPanel(); fitView(); draw(); }
+}
+// nach Maßänderungen angedockte Räume wieder anlegen
+function redock(changed){
+  const els=SK().els.filter(r=>r.type==='poly'&&r.closed&&r.dock); const done=new Set();
+  const run=r=>{ if(done.has(r.id)) return; done.add(r.id); dockApply(r); els.filter(x=>x.dock.to===r.id).forEach(run); };
+  els.filter(r=>r===changed || r.dock.to===changed.id).forEach(run);
+}
+function importRoom(key){
+  const [kid,rid]=key.split(':'), src=P().sketches.find(k=>k.id===kid), R=src?.els.find(r=>r.id===rid); if(!R) return;
+  pushHist();
+  const sk=SK(), el=JSON.parse(JSON.stringify(R)); el.id=uid(); delete el.dock;
+  const ppmS=roomPPM(R)||src.ppm||60, others=sk.els.filter(r=>r.type==='poly'&&r.closed), ppmT=sk.ppm||(others.length?roomPPM(others[0]):null)||ppmS, f=ppmT/ppmS;
+  const all=others.flatMap(r=>r.pts), x0=all.length?Math.max(...all.map(q=>q.x))+ppmT:100, y0=all.length?Math.min(...all.map(q=>q.y)):100;
+  const sx=Math.min(...R.pts.map(q=>q.x)), sy=Math.min(...R.pts.map(q=>q.y)), T=q=>({x:x0+(q.x-sx)*f, y:y0+(q.y-sy)*f});
+  el.pts=R.pts.map(T); sk.els.push(el);
+  const ids=[el.surf?.floor,el.surf?.wall,el.surf?.ceil,...Object.values(el.surf?.walls||{}),...(el.openings||[]).map(o=>o.photo)];
+  src.els.filter(o=>o.type==='obj'&&inPoly(o.pts[0],R.pts)).forEach(o=>{ const c=JSON.parse(JSON.stringify(o)); c.id=uid(); c.pts=o.pts.map(T); sk.els.push(c); ids.push(o.surf?.front); });
+  ids.filter(Boolean).forEach(sf=>{ if(src.tex?.[sf.id]) (sk.tex ||= {})[sf.id]=src.tex[sf.id]; });
+  sk.ppm ||= ppmT;
+  const prev=skSelected?.el; skSelected={type:'room',el}; dockUI={el:el.id, i:0, to:prev&&prev!==el?prev.id:null, j:0, gap:0.12, off:0, open:true};
+  save(); renderPanel(); fitView(); draw(); toast('„'+(el.name||'Raum')+'“ übernommen – jetzt Wand wählen und andocken');
+}
 /* Lasermessung in der Skizze */
 function skHandleMeasurement(m){
   if (skFocusEl && document.body.contains(skFocusEl)){
@@ -1030,7 +1139,7 @@ function drawnAngle(el,i){ // Innenwinkel an Ecke i laut Zeichnung (Grad)
   const t=normAng(Math.atan2(c.y-b.y,c.x-b.x)-Math.atan2(b.y-a.y,b.x-a.x)); return (Math.PI - sgn*t)*180/Math.PI;
 }
 function applyScale(el){
-  const r=scaleRoom(el); if(!r) return;
+  const r=scaleRoom(el); if(!r) return; redock(el);
   const tot=el.vals.reduce((a,b)=>a+b,0);
   if (r.skipped) toast('Maße passen nicht zur Zeichnung – Form bleibt unverändert');
   else if (r.err > 0.01*tot) toast('Maße schließen nicht exakt ('+fmt(r.err)+' Differenz) – ausgeglichen');
@@ -1232,8 +1341,12 @@ function drawObj(el,sc,tf=1){
   // Vorderseite (Tiefe zeigt nach „unten“ im Objekt) dicker markieren
   ctx.lineWidth=4*sc; ctx.beginPath(); ctx.moveTo(q[3].x,q[3].y); ctx.lineTo(q[2].x,q[2].y); ctx.stroke();
   const f=v=>v==null?'?':(v*UNITS[S.unit].f).toLocaleString('de-DE',{maximumFractionDigits:UNITS[S.unit].d});
+  if ((el.w||0.5)<0.3 && (el.d||0.5)<0.3){   // Steckdose, Schalter …: kurze Beschriftung neben dem Symbol
+    const a=(el.rot||0)*Math.PI/180, ppm=objPPM(el), off=((el.d||0.1)*ppm/2+12*sc*tf), x=el.pts[0].x-Math.sin(a)*off, y=el.pts[0].y+Math.cos(a)*off;
+    ctx.fillStyle=col; ctx.beginPath(); ctx.arc(el.pts[0].x,el.pts[0].y,3.5*sc,0,7); ctx.fill();
+    label(x, y, (el.name||'Objekt')+(el.z?' ↑'+f(el.z):'')+(el.surf?.front?' 📷':''), col, sc*0.65*tf); return; }
   label(el.pts[0].x, el.pts[0].y-11*sc*tf, (el.name||'Objekt')+(el.surf?.front?' 📷':''), col, sc*0.8*tf);
-  label(el.pts[0].x, el.pts[0].y+11*sc*tf, f(el.w)+'×'+f(el.d)+(el.h!=null?' · H '+f(el.h):''), col, sc*0.7*tf);
+  label(el.pts[0].x, el.pts[0].y+11*sc*tf, f(el.w)+'×'+f(el.d)+(el.h!=null?' · H '+f(el.h):'')+(el.z?' · ↑'+f(el.z):''), col, sc*0.7*tf);
 }
 function drawRoom(el,sc,tf=1){
   const n=el.pts.length, segs=el.closed?n:n-1, ppm=roomPPM(el), roomSel=skSelected?.el===el && skSelected.type==='room';
@@ -1554,6 +1667,17 @@ function build3D(){
   const edges=(geo,matrix)=>{ const l=new THREE.LineSegments(new THREE.EdgesGeometry(geo,25),mat.edge); if(matrix) l.applyMatrix4(matrix); g.add(l); };
   const extOf = (xs,ys) => { const x0=Math.min(...xs), y0=Math.min(...ys); return {x0, y0, w:Math.max(1e-3,Math.max(...xs)-x0), h:Math.max(1e-3,Math.max(...ys)-y0)}; };
   const T=0.12;   // Wanddicke im Modell (nur Darstellung)
+  // Wände benachbarter Räume finden: parallel, Außenseiten zueinander, Abstand ≤ 0,6 m
+  const wseg = (el,i) => { const n=el.pts.length, a=P(el.pts[i]), b=P(el.pts[(i+1)%n]), L=Math.hypot(b.x-a.x,b.z-a.z)||1e-9, nin=inNormal(el,i); return {a,b,L,u:{x:(b.x-a.x)/L,z:(b.z-a.z)/L}, out:{x:-nin.x,z:-nin.y}}; };
+  const opsOf = (el,i,L) => (el.openings||[]).filter(o=>o.i===i).map(o=>{ const w=Math.min(o.w||0.9, L-0.1), c=Math.min(Math.max(o.t*L,w/2+0.03),L-w/2-0.03); return {...o, u0:c-w/2, u1:c+w/2, w}; });
+  const partners = (el,i) => { const A=wseg(el,i), res=[];
+    rooms.forEach(r=>{ if(r===el) return; r.pts.forEach((_,j)=>{ const B=wseg(r,j);
+      if (A.out.x*B.out.x+A.out.z*B.out.z > -0.995) return;
+      const dist=(B.a.x-A.a.x)*A.out.x+(B.a.z-A.a.z)*A.out.z; if (dist< -0.01 || dist>0.6) return;
+      const t1=(B.a.x-A.a.x)*A.u.x+(B.a.z-A.a.z)*A.u.z, t2=(B.b.x-A.a.x)*A.u.x+(B.b.z-A.a.z)*A.u.z;
+      if (Math.min(A.L,Math.max(t1,t2))-Math.max(0,Math.min(t1,t2)) < 0.05) return;
+      res.push({r,j,B,dist}); }); });
+    return res; };
   rooms.forEach(el=>{
     const n=el.pts.length, H=el.height ?? 2.5, hAt=i=>{ const v=hAtFn(el)(i); return v ?? H; }, pts=el.pts.map(P);
     // Boden
@@ -1565,7 +1689,13 @@ function build3D(){
       const u={x:(b.x-a.x)/L, z:(b.z-a.z)/L}, nin=inNormal(el,i), out={x:-nin.x, z:-nin.y};
       const sl=el.slopes?.[i], hw=(hAt(i)+hAt((i+1)%n))/2;
       const fr=L/wallLen(el,i), prS=wallProfile(el,i).map(p=>({u:p.u*fr, h:p.h}));
-      const ops=(el.openings||[]).filter(o=>o.i===i).map(o=>{ const w=Math.min(o.w||0.9, L-0.1), c=Math.min(Math.max(o.t*L,w/2+0.03),L-w/2-0.03); return {...o, u0:c-w/2, u1:c+w/2, w}; }).sort((x,y)=>x.u0-y.u0);
+      const ops=opsOf(el,i,L), pt=partners(el,i);
+      let depth=T;
+      pt.forEach(({r,j,B,dist})=>{ depth=Math.min(depth, Math.max(0.01, dist/2));
+        // Türen/Fenster des Nachbarraums auf derselben Wand auch hier ausschneiden (ohne Türblatt/Glas)
+        opsOf(r,j,B.L).forEach(o=>{ const cu=(o.u0+o.u1)/2, wx=B.a.x+B.u.x*cu, wz=B.a.z+B.u.z*cu, c=(wx-a.x)*u.x+(wz-a.z)*u.z;
+          if (c-o.w/2 < 0.02 || c+o.w/2 > L-0.02) return; ops.push({...o, u0:c-o.w/2, u1:c+o.w/2, ghost:true, photo:null}); }); });
+      ops.sort((x,y)=>x.u0-y.u0);
       const minH = (u0,u1) => profMinH(prS,u0,u1);
       // Umriss: Türen als Aussparung im Umriss (berühren den Boden), Fenster als Löcher
       const outline=[[0,0]];
@@ -1574,16 +1704,16 @@ function build3D(){
       const shape=new THREE.Shape(outline.map(([x,y])=>new THREE.Vector2(x,y)));
       ops.filter(o=>o.type==='window').forEach(o=>{ const s0=Math.max(0.02,o.sill??0.9), top=Math.min(s0+(o.h||1.2), minH(o.u0,o.u1)-0.03); if(top<=s0) return;
         const hole=new THREE.Path([[o.u0,s0],[o.u1,s0],[o.u1,top],[o.u0,top]].map(([x,y])=>new THREE.Vector2(x,y))); shape.holes.push(hole); o._s0=s0; o._top=top; });
-      const geo=new THREE.ExtrudeGeometry(shape,{depth:T, bevelEnabled:false});
+      const geo=new THREE.ExtrudeGeometry(shape,{depth, bevelEnabled:false});
       const M=new THREE.Matrix4().makeBasis(new THREE.Vector3(u.x,0,u.z), new THREE.Vector3(0,1,0), new THREE.Vector3(out.x,0,out.z)).setPosition(a.x,0,a.z);
       const wm=new THREE.Mesh(geo,texMat(el.surf?.walls?.[i]||el.surf?.wall,mat.wall,{x0:0,y0:0,w:L,h:Math.max(...prS.map(p=>p.h))})); wm.applyMatrix4(M); g.add(wm); edges(geo,M);
-      ops.forEach(o=>{
+      ops.forEach(o=>{ if (o.ghost) return;
         const ph=o.photo && SK().tex?.[o.photo.id];
         let pmat=null; if (ph){ const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=ph.src; tx.colorSpace=THREE.SRGBColorSpace; pmat=new THREE.MeshStandardMaterial({map:tx, roughness:.6}); }
         if (o.type==='window' && o._top){ const pg=new THREE.PlaneGeometry(o.w,o._top-o._s0);
           if (pmat){ pmat.side=THREE.DoubleSide;   // Foto von innen gesehen nicht gespiegelt (abhängig von der Zeichenrichtung des Raums)
             if (-out.z*u.x+out.x*u.z < 0){ const uv=pg.attributes.uv; for(let k=0;k<uv.count;k++) uv.setX(k,1-uv.getX(k)); } }
-          pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,T/2); const gm=new THREE.Mesh(pg,pmat||mat.glass); gm.applyMatrix4(M); g.add(gm); }
+          pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,depth/2); const gm=new THREE.Mesh(pg,pmat||mat.glass); gm.applyMatrix4(M); g.add(gm); }
         if (o.type==='door'){ // geöffnetes Türblatt
           const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05), lg=new THREE.BoxGeometry(0.04,h,o.w);
           const hingeU=o.swing?o.u1:o.u0; lg.translate(0,h/2,-o.w/2); const lm=new THREE.Mesh(lg, pmat ? [pmat,pmat,mat.door,mat.door,mat.door,mat.door] : mat.door);
@@ -1620,7 +1750,7 @@ function build3D(){
   SK().els.filter(e=>e.type==='obj').forEach((el,i)=>{
     const ppm0=objPPM(el), mm=1/ppm0*(ppm0/ppm);   // Objektmaße in Metern, Position im gemeinsamen Maßstab
     const w=el.w||0.5, d=el.d||0.5, h=el.h||0.8, c=P(el.pts[0]);
-    const bg=new THREE.BoxGeometry(w,h,d); bg.translate(0,h/2,0);
+    const bg=new THREE.BoxGeometry(w,h,d); bg.translate(0,h/2+(el.z||0),0);
     const ft=el.surf?.front && SK().tex?.[el.surf.front.id];
     let omat=new THREE.MeshStandardMaterial({color:palette[i%palette.length], roughness:.7});
     if (ft){   // Foto auf die Vorderseite (+z), übrige Seiten in der Durchschnittsfarbe des Fotos
@@ -1685,6 +1815,15 @@ function wvGeom(){
   const s=Math.min((W-70)/L, (Hc-130)/maxH), ox=(W-L*s)/2, oy=Hc-92;
   return {el, i, L, pr, ops, s, ox, oy, maxH, X:u=>ox+u*s, Y:h=>oy-h*s, U:x=>(x-ox)/s, Hh:y=>(oy-y)/s};
 }
+function wvObjs(g){   // Objekte, die mit der Rückseite an dieser Wand stehen
+  const el=g.el, [a,b]=segPts(el,g.i), Lp=Math.hypot(b.x-a.x,b.y-a.y)||1, ppm=roomPPM(el)||SK().ppm||60, nin=inNormal(el,g.i), res=[];
+  SK().els.forEach(o=>{ if(o.type!=='obj') return; const c=o.pts[0], t=((c.x-a.x)*(b.x-a.x)+(c.y-a.y)*(b.y-a.y))/(Lp*Lp), dist=((c.x-a.x)*nin.x+(c.y-a.y)*nin.y)/ppm;
+    const fa=(o.rot||0)*Math.PI/180, front={x:-Math.sin(fa), y:Math.cos(fa)};
+    if (t<0||t>1||dist<-0.05||dist>(o.d||0.5)/2+0.15 || front.x*nin.x+front.y*nin.y<0.7) return;
+    // Blick von innen auf die Wand: u läuft von Ecke i nach Ecke i+1
+    const u=t*g.L, w=o.w||0.5; res.push({el:o, u0:u-w/2, u1:u+w/2, z:o.z||0, h:o.h||0.8}); });
+  return res;
+}
 function wvDraw(){
   if (!wvEl()) return;
   const dpr=devicePixelRatio||1, W=wvc.clientWidth, H=wvc.clientHeight;
@@ -1717,6 +1856,16 @@ function wvDraw(){
   // Boden
   c.strokeStyle='#1d2321'; c.lineWidth=3; c.beginPath(); c.moveTo(X(0)-14,Y(0)); c.lineTo(X(L)+14,Y(0)); c.stroke();
   c.lineWidth=1; c.beginPath(); for (let x=X(0)-14;x<X(L)+14;x+=8){ c.moveTo(x,Y(0)); c.lineTo(x-6,Y(0)+6); } c.stroke();
+  // Objekte an dieser Wand (Heizkörper, Steckdosen, Schalter …) mit Höhe über Boden
+  wvObjs(g).forEach(q=>{ const x0=X(q.u0), x1=X(q.u1), ya=Y(q.z+q.h), yb=Y(q.z);
+    c.fillStyle='rgba(108,79,143,.22)'; c.fillRect(x0,ya,x1-x0,yb-ya);
+    const im=q.el.surf?.front && texImg(q.el.surf.front.id); if (im?.complete && im.naturalWidth) c.drawImage(im,x0,ya,x1-x0,yb-ya);
+    c.strokeStyle='#6c4f8f'; c.lineWidth=1.5; c.strokeRect(x0,ya,Math.max(2,x1-x0),Math.max(2,yb-ya));
+    if (q.z>0.005){ c.strokeStyle='rgba(108,79,143,.7)'; c.setLineDash([3,3]); c.beginPath(); c.moveTo((x0+x1)/2,yb); c.lineTo((x0+x1)/2,Y(0)); c.stroke(); c.setLineDash([]); }
+    c.fillStyle='#6c4f8f'; c.font='600 11px system-ui,sans-serif'; c.textAlign='center'; c.textBaseline='bottom';
+    c.fillText(q.el.name||'Objekt',(x0+x1)/2,ya-3); c.textBaseline='middle';
+    if (q.z>0.005){ const lx=x1+30 > W-36 ? x0-30 : x1+30; c.fillText('↑ '+fmt(q.z),lx,(yb+Y(0))/2); }
+    c.textAlign='left'; });
   // Öffnungen
   ops.forEach(q=>{ const isW=q.o.type==='window', on=sel?.type==='open' && sel.id===q.o.id;
     const x0=X(q.u0), x1=X(q.u1), ya=Y(q.y1), yb=Y(q.y0);
