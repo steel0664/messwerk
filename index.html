@@ -78,6 +78,11 @@
   .surf input{width:70px}
   .ovx{position:absolute;top:10px;right:10px;z-index:2;width:44px;height:44px;border-radius:50%;padding:0;font-size:20px;background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.25)} #v3host canvas{display:block;border:0;border-radius:0}
   .v3bar{display:flex;gap:6px;align-items:center;padding:10px;color:#fff;flex-wrap:wrap}
+  #walkUI{position:absolute;inset:0;pointer-events:none;z-index:1}
+  #walkRooms{position:absolute;top:10px;left:10px;right:64px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:auto}
+  #walkRooms button{background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.25)} #walkRooms button.on{background:#0f7a5c;color:#fff}
+  #joy{position:absolute;left:18px;bottom:18px;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.35);border:2px solid rgba(255,255,255,.8);pointer-events:auto;touch-action:none;box-shadow:0 1px 6px rgba(0,0,0,.25)}
+  #joyK{position:absolute;left:41px;top:41px;width:44px;height:44px;border-radius:50%;background:rgba(15,122,92,.9);box-shadow:0 1px 4px rgba(0,0,0,.35)}
   .v3hint{color:#aab4b0;margin:0;padding:6px 10px;font-size:12px}
   #wv{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;display:flex;flex-direction:column}
   .wvbar{display:flex;gap:6px;align-items:center;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1}
@@ -234,8 +239,9 @@
 </main>
 <div id="v3d" class="hidden">
   <div class="v3bar"><b>🧊 3D-Ansicht</b><span style="flex:1"></span>
-    <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3in" title="Blick aus dem Raum">🚶 Innen</button><button class="b sm" id="v3night" title="Abendlicht mit eingeschalteten Leuchten">🌙 Abend</button><button class="b sm" id="v3fit" title="Von außen, alles zeigen">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
-  <div id="v3host"><button class="b ovx" id="v3x" title="3D-Ansicht schließen">✕</button><div id="v3texPanel" class="hidden"></div></div>
+    <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3in" title="Blick aus dem Raum">🚶 Innen</button><button class="b sm" id="v3walk" title="Durch die Räume gehen">🧭 Rundgang</button><button class="b sm" id="v3night" title="Abendlicht mit eingeschalteten Leuchten">🌙 Abend</button><button class="b sm" id="v3fit" title="Von außen, alles zeigen">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
+  <div id="v3host"><button class="b ovx" id="v3x" title="3D-Ansicht schließen">✕</button><div id="v3texPanel" class="hidden"></div>
+    <div id="walkUI" class="hidden"><div id="walkRooms"></div><div id="joy"><div id="joyK"></div></div></div></div>
   <input type="file" accept="image/*" id="texFile" hidden>
   <p class="v3hint">Ein Finger ziehen = drehen · zwei Finger = zoomen/verschieben · Maus: links drehen, Rad zoomen, rechts verschieben</p>
 </div>
@@ -1491,10 +1497,12 @@ async function open3D(){
   v3.run=true; v3.resize(); build3D(); fit3D(); upd3DButtons();
   const missingH=rooms.filter(r=>r.height==null).length;
   if (missingH) toast('Raumhöhe fehlt bei '+missingH+' Raum/Räumen – 2,50 m angenommen');
-  const loop=()=>{ if(!v3.run) return; v3.ctl.update(); v3.renderer.render(v3.scene,v3.cam); requestAnimationFrame(loop); };
+  let tPrev=performance.now();
+  const loop=()=>{ if(!v3.run) return; const t=performance.now(), dt=Math.min(0.1,(t-tPrev)/1000); tPrev=t;
+    if (v3.walk) walkStep(dt); else v3.ctl.update(); v3.renderer.render(v3.scene,v3.cam); requestAnimationFrame(loop); };
   loop();
 }
-function close3D(fromBack){ if(v3) v3.run=false; $('#v3d').classList.add('hidden'); document.body.style.overflow=''; if(!fromBack) overlayClosed(); else vpMeta.content=vpOrig; }
+function close3D(fromBack){ if(v3?.walk) walkStop(); if(v3) v3.run=false; $('#v3d').classList.add('hidden'); document.body.style.overflow=''; if(!fromBack) overlayClosed(); else vpMeta.content=vpOrig; }
 /* ---------- Oberflächen aus Bildern (Boden / Wände) ---------- */
 const texImgs={};
 function texImg(id){ const t=SK().tex?.[id]; if(!t) return null; let im=texImgs[id]; if(!im){ im=new Image(); im.onload=()=>{ if(wv) wvDraw(); }; im.src=t.src; texImgs[id]=im; } return im; }
@@ -1673,7 +1681,7 @@ function upd3DButtons(){ $('#v3rot').textContent = v3.ctl.autoRotate ? '⏸ Dreh
 function build3D(){
   const {THREE,scene}=v3;
   if (v3.group){ scene.remove(v3.group); v3.group.traverse(o=>{ o.geometry?.dispose(); }); }
-  const g=new THREE.Group(); v3.group=g;
+  const g=new THREE.Group(); v3.group=g; v3.walls=[]; v3.roomsW=[];
   const rooms=SK().els.filter(e=>e.type==='poly'&&e.closed);
   // gemeinsamer Maßstab, damit nebeneinander gezeichnete Räume zusammenpassen
   const ppms=rooms.map(roomPPM).filter(Boolean), ppm=ppms.length? ppms.reduce((a,b)=>a+b)/ppms.length : 60, m=1/ppm;
@@ -1768,6 +1776,7 @@ function build3D(){
       const geo=new THREE.ExtrudeGeometry(shape,{depth, bevelEnabled:false});
       if (-out.z*u.x+out.x*u.z < 0){ const uv=geo.attributes.uv; for(let k=0;k<uv.count;k++) uv.setX(k,L-uv.getX(k)); }   // Wandbild von innen nicht gespiegelt
       const M=new THREE.Matrix4().makeBasis(new THREE.Vector3(u.x,0,u.z), new THREE.Vector3(0,1,0), new THREE.Vector3(out.x,0,out.z)).setPosition(a.x,0,a.z);
+      v3.walls.push({a, b, L, u, gaps:ops.filter(o=>o.type==='door').map(o=>[o.u0,o.u1])});
       const wm=new THREE.Mesh(geo,texMat(el.surf?.walls?.[i]||el.surf?.wall,mat.wall,{x0:0,y0:0,w:L,h:Math.max(...prS.map(p=>p.h))})); wm.applyMatrix4(M); g.add(wm); edges(geo,M);
       ops.forEach(o=>{ if (o.ghost) return;
         const ph=o.photo && SK().tex?.[o.photo.id];
@@ -1810,6 +1819,7 @@ function build3D(){
     x.fillStyle='#0f7a5c'; x.font='bold 40px system-ui,sans-serif'; x.textAlign='center'; x.textBaseline='middle'; x.fillText(txt,256,50,480);
     const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c), depthTest:false}));
     const ctr=pts.reduce((s,q)=>({x:s.x+q.x/n,z:s.z+q.z/n}),{x:0,z:0}); sp.position.set(ctr.x, Math.max(...el.pts.map((_,i)=>hAt(i)))+0.45, ctr.z); sp.scale.set(2.4,0.45,1); sp.renderOrder=10; g.add(sp);
+    v3.roomsW.push({id:el.id, name:el.name||'Raum', pts:pts.map(q=>({x:q.x,z:q.z}))});
   });
   const palette=[0x7d6b9e,0x5b8c85,0xb07d4f,0x6f8fb3,0xa86a7a,0x8a9a5b];
   let nLight=0;
@@ -1858,14 +1868,14 @@ $('#v3close').onclick = ()=>close3D();
 $('#v3x').onclick = ()=>close3D();
 $('#v3rot').onclick = ()=>{ v3.ctl.autoRotate=!v3.ctl.autoRotate; upd3DButtons(); };
 $('#v3ceil').onclick = ()=>{ v3.ceil=!v3.ceil; v3.group.traverse(o=>{ if(o.userData.ceil) o.visible=v3.ceil; }); upd3DButtons(); };
-$('#v3fit').onclick = ()=> fit3D();
+$('#v3fit').onclick = ()=>{ if (v3.walk) walkStop(); fit3D(); };
 $('#v3night').onclick = ()=>{   // Abendstimmung: Tageslicht gedimmt, Leuchten an
   v3.night=!v3.night; v3.hemi.intensity=v3.night?0.25:1.7; v3.dl.intensity=v3.night?0.1:1.5; v3.scene.background.set(v3.night?0x1c2230:0xe9eeeb);
   v3.group.traverse(o=>{ if(o.userData.lamp) o.intensity=v3.night?6:1.5; if(o.userData.glow) o.userData.glow.emissiveIntensity=v3.night?1.6:0.5; });
   $('#v3night').textContent=v3.night?'☀️ Tag':'🌙 Abend';
   if (v3.night && !SK().els.some(e=>e.type==='obj'&&isCeil(e))) toast('Noch keine Leuchten – Objekt setzen und Vorlage „Pendelleuchte“, „Deckenleuchte“ oder „Einbaustrahler“ wählen');
 };
-$('#v3in').onclick = ()=>{   // Standpunkt im Raum: Augenhöhe, Blick reihum (drehen = umschauen)
+$('#v3in').onclick = ()=>{ if (v3.walk) walkStop();   // Standpunkt im Raum: Augenhöhe, Blick reihum (drehen = umschauen)
   const {THREE}=v3, box=new THREE.Box3(); v3.group.children.forEach(o=>{ if(!(o instanceof THREE.GridHelper) && !(o instanceof THREE.Sprite)) box.expandByObject(o); });
   const c=box.getCenter(new THREE.Vector3()), sz=box.getSize(new THREE.Vector3()), r=Math.min(sz.x,sz.z)*0.18;
   v3.ctl.autoRotate=false; v3.ctl.target.set(c.x,1.55,c.z); v3.cam.position.set(c.x+r,1.45,c.z+r); v3.ctl.update(); upd3DButtons();
@@ -1873,6 +1883,89 @@ $('#v3in').onclick = ()=>{   // Standpunkt im Raum: Augenhöhe, Blick reihum (dr
   toast('Innenansicht – mit einem Finger umschauen, ⤢ für außen');
 };
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && v3?.run) close3D(); });
+/* ---------- Rundgang: in Augenhöhe durch die Räume gehen ---------- */
+const EYE=1.6, RAD=0.22;
+const inPolyXZ=(p,pts)=>inPoly({x:p.x,y:p.z}, pts.map(q=>({x:q.x,y:q.z})));
+function roomSpot(r){   // Punkt im Raum mit möglichst viel Abstand zu den Wänden (auch bei L-förmigen Räumen)
+  const xs=r.pts.map(q=>q.x), zs=r.pts.map(q=>q.z); let best=null;
+  for (let i=1;i<20;i++) for (let j=1;j<20;j++){ const p={x:Math.min(...xs)+(Math.max(...xs)-Math.min(...xs))*i/20, z:Math.min(...zs)+(Math.max(...zs)-Math.min(...zs))*j/20};
+    if (!inPolyXZ(p,r.pts)) continue; let d=1e9; r.pts.forEach((a,k)=>{ const b=r.pts[(k+1)%r.pts.length]; d=Math.min(d, distSeg({x:p.x,y:p.z},{x:a.x,y:a.z},{x:b.x,y:b.z})); });
+    if (!best||d>best.d) best={...p,d}; }
+  return best || {x:xs.reduce((a,b)=>a+b)/xs.length, z:zs.reduce((a,b)=>a+b)/zs.length};
+}
+function walkRoomAt(p){ return v3.roomsW.find(r=>inPolyXZ(p,r.pts)); }
+function walkBlocked(p,q){   // Wand im Weg? Türöffnungen sind frei
+  for (const w of v3.walls){
+    const rel=pp=>({u:(pp.x-w.a.x)*w.u.x+(pp.z-w.a.z)*w.u.z, v:(pp.x-w.a.x)*-w.u.z+(pp.z-w.a.z)*w.u.x});
+    const A=rel(p), B=rel(q);
+    const inGap=u=>w.gaps.some(([u0,u1])=>u>u0+0.05 && u<u1-0.05);
+    // Linie überquert?
+    if ((A.v>0)!==(B.v>0)){ const t=A.v/(A.v-B.v), u=A.u+(B.u-A.u)*t; if (u>-RAD && u<w.L+RAD && !inGap(u)) return true; }
+    // zu nah an der Wand (nur wenn man sich nähert)
+    if (B.u>-0.02 && B.u<w.L+0.02 && Math.abs(B.v)<RAD && Math.abs(B.v)<Math.abs(A.v) && !inGap(B.u)) return true;
+  }
+  return false;
+}
+function walkCam(){ const W=v3.walk, f={x:-Math.sin(W.yaw)*Math.cos(W.pitch), y:Math.sin(W.pitch), z:-Math.cos(W.yaw)*Math.cos(W.pitch)};
+  v3.cam.position.set(W.pos.x,EYE,W.pos.z); v3.cam.lookAt(W.pos.x+f.x,EYE+f.y,W.pos.z+f.z); }
+function walkRooms(){ const cur=walkRoomAt(v3.walk.pos);
+  $('#walkRooms').innerHTML=v3.roomsW.map((r,i)=>`<button class="b sm${r===cur?' on':''}" data-wr="${i}">${esc(r.name)}</button>`).join(''); v3.walk.cur=cur; }
+function walkGo(r){ const p=roomSpot(r), W=v3.walk; W.pos={x:p.x,z:p.z};
+  // Blick zur entferntesten Wand des Raums
+  let far=null; r.pts.forEach(q=>{ const d=Math.hypot(q.x-p.x,q.z-p.z); if(!far||d>far.d) far={...q,d}; }); if (far) W.yaw=Math.atan2(-(far.x-p.x),-(far.z-p.z)); W.pitch=0;
+  walkCam(); walkRooms(); }
+function walkStart(){
+  if (!v3.roomsW.length) return toast('Kein geschlossener Raum für den Rundgang');
+  v3.walk={pos:{x:0,z:0}, yaw:0, pitch:0, joy:{x:0,y:0}, keys:{}}; v3.ctl.enabled=false; v3.ctl.autoRotate=false;
+  v3.cam.fov=70; v3.cam.near=0.05; v3.cam.updateProjectionMatrix();
+  if (!v3.ceil){ v3.ceil=true; v3.group.traverse(o=>{ if(o.userData.ceil) o.visible=true; }); }
+  v3.group.traverse(o=>{ if(o.isSprite) o.visible=false; });
+  const tgt=v3.ctl.target, r=walkRoomAt({x:tgt.x,z:tgt.z}) || v3.roomsW[0]; walkGo(r);
+  $('#walkUI').classList.remove('hidden'); $('#v3walk').textContent='✋ Beenden';
+  $('.v3hint').dataset.o ||= $('.v3hint').textContent; $('.v3hint').textContent='Joystick links unten = gehen · auf dem Bild wischen = umschauen · Raum oben antippen = hinspringen · durch Türen kannst du gehen';
+  upd3DButtons();
+}
+function walkStop(){
+  const W=v3.walk; if(!W) return; v3.walk=null; v3.ctl.enabled=true; v3.cam.fov=50; v3.cam.updateProjectionMatrix();
+  v3.group.traverse(o=>{ if(o.isSprite) o.visible=true; });
+  // Orbit-Steuerung an der aktuellen Stelle fortsetzen
+  const f={x:-Math.sin(W.yaw), z:-Math.cos(W.yaw)}; v3.ctl.target.set(W.pos.x+f.x*0.5,EYE,W.pos.z+f.z*0.5); v3.ctl.update();
+  $('#walkUI').classList.add('hidden'); $('#v3walk').textContent='🧭 Rundgang'; if ($('.v3hint').dataset.o) $('.v3hint').textContent=$('.v3hint').dataset.o;
+}
+function walkStep(dt){
+  const W=v3.walk, k=W.keys;
+  let fw=-W.joy.y + ((k.w||k.arrowup)?1:0) - ((k.s||k.arrowdown)?1:0), st=W.joy.x + (k.d?1:0) - (k.a?1:0);
+  if (k.arrowleft) W.yaw+=1.6*dt; if (k.arrowright) W.yaw-=1.6*dt;
+  const m=Math.hypot(fw,st); if (m>1){ fw/=m; st/=m; }
+  if (m>0.05){
+    const sp=1.4*dt, f={x:-Math.sin(W.yaw), z:-Math.cos(W.yaw)}, r={x:Math.cos(W.yaw), z:-Math.sin(W.yaw)};
+    const d={x:(f.x*fw+r.x*st)*sp, z:(f.z*fw+r.z*st)*sp}, p=W.pos;
+    for (const q of [{x:p.x+d.x,z:p.z+d.z},{x:p.x+d.x,z:p.z},{x:p.x,z:p.z+d.z}]) if (!walkBlocked(p,q)){ W.pos=q; break; }
+    const cur=walkRoomAt(W.pos); if (cur && cur!==W.cur) walkRooms();
+  }
+  walkCam();
+}
+$('#v3walk').onclick=()=>{ if (v3.walk) walkStop(); else walkStart(); };
+$('#walkRooms').addEventListener('click', e=>{ const b=e.target.closest('[data-wr]'); if (b && v3.walk) walkGo(v3.roomsW[+b.dataset.wr]); });
+(()=>{ // Joystick
+  const base=$('#joy'), knob=$('#joyK'); let id=null;
+  const set=e=>{ const r=base.getBoundingClientRect(), R=r.width/2; let x=(e.clientX-r.left-R)/R*1.25, y=(e.clientY-r.top-R)/R*1.25; const m=Math.hypot(x,y); if(m>1){x/=m;y/=m;}
+    if (v3?.walk) v3.walk.joy={x,y}; knob.style.transform=`translate(${x*R*0.62}px,${y*R*0.62}px)`; };
+  base.addEventListener('pointerdown',e=>{ id=e.pointerId; base.setPointerCapture(id); set(e); e.preventDefault(); });
+  base.addEventListener('pointermove',e=>{ if(e.pointerId===id) set(e); });
+  const end=e=>{ if(e.pointerId!==id) return; id=null; if (v3?.walk) v3.walk.joy={x:0,y:0}; knob.style.transform=''; };
+  base.addEventListener('pointerup',end); base.addEventListener('pointercancel',end);
+})();
+(()=>{ // Umschauen durch Wischen auf dem Bild
+  const host=$('#v3host'); let last=null;
+  host.addEventListener('pointerdown',e=>{ if(!v3?.walk || e.target.tagName!=='CANVAS') return; last={id:e.pointerId,x:e.clientX,y:e.clientY}; });
+  host.addEventListener('pointermove',e=>{ if(!v3?.walk || !last || e.pointerId!==last.id) return; const W=v3.walk;
+    W.yaw+=(e.clientX-last.x)*0.005; W.pitch=Math.max(-1.2,Math.min(1.2,W.pitch+(e.clientY-last.y)*0.005)); last.x=e.clientX; last.y=e.clientY; });
+  const up=e=>{ if(last && e.pointerId===last.id) last=null; }; host.addEventListener('pointerup',up); host.addEventListener('pointercancel',up);
+  addEventListener('keydown',e=>{ if(v3?.walk && /^(w|a|s|d|arrow\w+)$/i.test(e.key)){ v3.walk.keys[e.key.toLowerCase()]=true; e.preventDefault(); } });
+  addEventListener('keyup',e=>{ if(v3?.walk) v3.walk.keys[e.key.toLowerCase()]=false; });
+})();
+
 
 /* ================= Wandansicht (Frontansicht einer einzelnen Wand) ================= */
 let wv=null, wvHistInp=null;   // wv = {elId, i, sel:{type:'pt',j}|{type:'open',id}|null, focus, drag}
