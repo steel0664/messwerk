@@ -746,6 +746,21 @@ function nearestWall(p,R){
 const zarge = o => o.type==='door' && o.zarge ? {b:o.zarge.b ?? 0.06, t:o.zarge.t ?? 0.12} : null;
 // Fläche, die von der Wand abgezogen wird: immer nur der lichte Durchgang (hinter der Zarge wird ggf. mit tapeziert)
 const opArea = o => (o.w||0)*(o.h||0);
+/* ---------- Fensterbank (innen): o.bank = {s: seitl. Überstand je Seite, u: Überstand in den Raum, t: Dicke, l: Tiefe in der Laibung} ---------- */
+const bank = o => o.type==='window' && o.bank ? {s:o.bank.s ?? 0.03, u:o.bank.u ?? 0.04, t:o.bank.t ?? 0.02, l:o.bank.l ?? 0.15} : null;
+function bankFields(o, el){
+  if (o.type!=='window') return '';
+  const b=bank(o);
+  return `<label class="pf chk"><input type="checkbox" data-k="bank" ${b?'checked':''}><span>Fensterbank (innen) einzeichnen</span></label>`
+    + (b ? numField('Überstand seitlich (je Seite)','bs',b.s)+numField('Überstand in den Raum','bu',b.u)+numField('Tiefe in der Laibung','bl',b.l)+numField('Dicke','bt',b.t)
+      +`<p class="muted binfo" style="margin:2px 0">${bankInfo(o)}</p>` : '');
+}
+const bankInfo = o => { const b=bank(o); return b ? `Fensterbank: <b>Länge ${fmt((o.w||0)+2*b.s)} × Tiefe ${fmt(b.u+b.l)}</b> · Dicke ${fmt(b.t)}` : ''; };
+function bankToggle(o, el, on){
+  if (!on){ delete o.bank; return; }
+  const pw=el ? partnerWalls(el,o.i) : [], l=pw.length ? Math.max(0.05, Math.round(pw[0].dist*100)/100) : 0.15;
+  o.bank={s:0.03, u:0.04, t:0.02, l};
+}
 function zargeFields(o, el){
   if (o.type!=='door') return '';
   const z=zarge(o);
@@ -1003,7 +1018,7 @@ function renderPanel(focusFirst){
       ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}
       <label class="pf"><span>Position auf der Wand</span><input type="range" min="0.05" max="0.95" step="0.01" data-k="ot" value="${o.t}" style="flex:1"></label>
       <div class="row"><button class="b sm" data-a="flip">${isW?'In Tür umwandeln':'In Fenster umwandeln'}</button>${!isW?'<button class="b sm" data-a="swing">Anschlag wechseln</button>':''}</div>
-      ${zargeFields(o, s.el)}
+      ${zargeFields(o, s.el)}${bankFields(o, s.el)}
       ${!isW ? (()=>{ const pw=partnerWalls(s.el,o.i), other=pw[0]?.r; const A=esc(s.el.name||'Raum'), B=other?esc(other.name||'Raum'):'außen';
         return `<div class="row" style="margin-top:4px"><span class="muted">Öffnet in:</span><button class="b sm${!o.out?' p':''}" data-a="into" data-v="0">${other?'🚪 '+A:'nach innen ('+A+')'}</button><button class="b sm${o.out?' p':''}" data-a="into" data-v="1">${other?'🚪 '+B:'nach außen'}</button></div>`; })() : ''}
       ${surfRow('Foto','o:'+o.id,o.photo,(isW?'Fenster':'Tür')+' von vorne fotografieren und die 4 Ecken auf '+(isW?'die Fensterecken':'die Ecken des Türblatts')+' setzen – erscheint in der 3D-Ansicht.',true)}`;
@@ -1044,15 +1059,18 @@ function applyPanel(inp){
     case 'sill': s.o.sill=num; break;
     case 'zb': if (s.o.zarge && num!=null) s.o.zarge.b=num; break;
     case 'zt': if (s.o.zarge && num!=null) s.o.zarge.t=num; break;
+    case 'bs': case 'bu': case 'bt': case 'bl': if (s.o.bank && num!=null) s.o.bank[k[1]]=num; break;
     case 'ot': s.o.t=v; break;
     default: return;
   }
   save(); draw();
+  if (s.o?.bank){ const t=$('#skPanel .binfo'); if (t) t.innerHTML=bankInfo(s.o); }
   if (s.o?.zarge && /^(zb|zt|ow|oh)$/.test(k)){ const t=$('#skPanel .zinfo'); if (t){ const z=zarge(s.o); t.innerHTML=`Zargen-Außenmaß: <b>${fmt((s.o.w||0)+2*z.b)} × ${fmt((s.o.h||0)+z.b)}</b> · lichter Durchgang ${fmt(s.o.w)} × ${fmt(s.o.h)}`; } }
 }
 $('#skPanel').addEventListener('focusin', e=>{ if(e.target.type==='number' && !e.target.dataset.deg) markFocus(e.target); });
 $('#skPanel').addEventListener('input', e=>{ if(e.target.type!=='checkbox') applyPanel(e.target); });
 $('#skPanel').addEventListener('change', e=>{
+  if (e.target.dataset.k==='bank'){ const s=skSelected; pushHist(); bankToggle(s.o, s.el, e.target.checked); save(); renderPanel(); draw(); return; }
   if (e.target.dataset.k==='zarge'){ const s=skSelected; pushHist(); zargeToggle(s.o, s.el, e.target.checked); save(); renderPanel(); draw(); if (e.target.checked) markFocus($('#skPanel [data-k=zb]')); return; }
   if (/^dk(I|To|J)$/.test(e.target.dataset.k||'')){ const k=e.target.dataset.k; dockUI[k==='dkI'?'i':k==='dkTo'?'to':'j']=e.target.value; dockUI.open=true; if(k==='dkTo') dockUI.j=null; renderPanel(); return; }
   if (e.target.dataset.k==='seg'){ applyScale(skSelected.el); save(); draw(); return; }
@@ -1541,6 +1559,10 @@ function drawOpening(el,o,ppm,sc,tf=1){
   [p1,p2].forEach(p=>ln({x:p.x-nv.x*6*sc,y:p.y-nv.y*6*sc},{x:p.x+nv.x*6*sc,y:p.y+nv.y*6*sc}));  // Laibungen
   if (o.type==='window'){
     [-3,0,3].forEach(d=>ln({x:p1.x+nv.x*d*sc,y:p1.y+nv.y*d*sc},{x:p2.x+nv.x*d*sc,y:p2.y+nv.y*d*sc}));
+    const bk=bank(o); if (bk){ const P=ppm||60, u=g.u, a={x:p1.x-u.x*bk.s*P, y:p1.y-u.y*bk.s*P}, b2={x:p2.x+u.x*bk.s*P, y:p2.y+u.y*bk.s*P};
+      const q=[{x:a.x+nv.x*bk.u*P,y:a.y+nv.y*bk.u*P},{x:b2.x+nv.x*bk.u*P,y:b2.y+nv.y*bk.u*P},{x:b2.x,y:b2.y},{x:a.x,y:a.y}];   // sichtbarer Teil im Raum
+      ctx.save(); ctx.fillStyle='rgba(120,150,170,.35)'; ctx.lineWidth=1.2*sc; ctx.beginPath(); q.forEach((v,k)=>k?ctx.lineTo(v.x,v.y):ctx.moveTo(v.x,v.y)); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.setLineDash([3*sc,2*sc]); ln({x:p1.x-nv.x*bk.l*P,y:p1.y-nv.y*bk.l*P},{x:p2.x-nv.x*bk.l*P,y:p2.y-nv.y*bk.l*P}); ctx.setLineDash([]); ctx.restore(); }   // Teil in der Laibung gestrichelt
   } else {
     const z=zarge(o); if (z){ const zb=z.b*(ppm||60), zt=z.t*(ppm||60), u=g.u;   // Zarge im Grundriss: Bekleidung + Futter an beiden Laibungen
       ctx.save(); ctx.fillStyle='rgba(138,122,98,.35)'; ctx.strokeStyle=col; ctx.lineWidth=1.2*sc;
@@ -1556,7 +1578,7 @@ function drawOpening(el,o,ppm,sc,tf=1){
   }
   ctx.restore();
   const f=v=>v==null?'?':(v*UNITS[S.unit].f).toLocaleString('de-DE',{maximumFractionDigits:UNITS[S.unit].d});
-  const zz=zarge(o), t=(o.type==='door'?'T ':'F ')+f(o.w)+'×'+f(o.h)+(o.type==='window'&&o.sill!=null?' · Br '+f(o.sill):'')+(zz?' · Z '+f(zz.b)+'/'+f(zz.t):'');
+  const zz=zarge(o), t=(o.type==='door'?'T ':'F ')+f(o.w)+'×'+f(o.h)+(o.type==='window'&&o.sill!=null?' · Br '+f(o.sill):'')+(bank(o)?' · FB '+f((o.w||0)+2*bank(o).s)+'×'+f(bank(o).u+bank(o).l):'')+(zz?' · Z '+f(zz.b)+'/'+f(zz.t):'');
   // Abstand so wählen, dass die Beschriftung komplett im Raum liegt (abhängig von Textbreite und Wandrichtung)
   ctx.font=`600 ${15*sc*0.75*tf}px system-ui,sans-serif`; const tw=ctx.measureText(t).width/2+8*sc, th=11*sc*tf;
   const off=(o.type==='door'?2*half:6*sc) + Math.abs(nv.x)*tw + Math.abs(nv.y)*th + 8*sc;
@@ -1908,6 +1930,10 @@ function build3D(){
           if (pmat){ pmat.side=THREE.DoubleSide;   // Foto von innen gesehen nicht gespiegelt (abhängig von der Zeichenrichtung des Raums)
             if (-out.z*u.x+out.x*u.z < 0){ const uv=pg.attributes.uv; for(let k=0;k<uv.count;k++) uv.setX(k,1-uv.getX(k)); } }
           pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,depth/2); const gm=new THREE.Mesh(pg,pmat||mat.glass); gm.applyMatrix4(M); g.add(gm); }
+        const bk=bank(o); if (bk && o._s0!=null){   // Fensterbank innen: ragt um u in den Raum, l in die Laibung
+          const bm=(v3.mats ||= {}).bank ||= new THREE.MeshStandardMaterial({color:0xe9ecee, roughness:.4});
+          const bx=new THREE.BoxGeometry(o.w+2*bk.s, bk.t, bk.u+bk.l); bx.translate((o.u0+o.u1)/2, o._s0-bk.t/2, (bk.l-bk.u)/2);
+          const m=new THREE.Mesh(bx,bm); m.applyMatrix4(M); g.add(m); edges(bx,M); }
         const zg=zarge(o); if (zg){   // Türzarge: zwei Seitenteile und Kopfstück, etwas vor der Wand
           const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05), zd=Math.max(outZ, zg.t)+0.03, zm=(v3.mats ||= {}).zarge ||= new THREE.MeshStandardMaterial({color:0xf4f1ea, roughness:.6});
           [[o.u0-zg.b/2, h/2+zg.b/2, zg.b, h+zg.b],[o.u1+zg.b/2, h/2+zg.b/2, zg.b, h+zg.b],[(o.u0+o.u1)/2, h+zg.b/2, o.u1-o.u0, zg.b]].forEach(([cu,cy,w,hh])=>{
@@ -2188,6 +2214,10 @@ function wvDraw(){
     c.fillStyle=isW?'#cfe6f7':'#e3cfb8'; c.fillRect(x0,ya,x1-x0,yb-ya);
     const oi=q.o.photo && texImg(q.o.photo.id); if (oi?.complete && oi.naturalWidth) c.drawImage(oi,x0,ya,x1-x0,yb-ya);
     c.strokeStyle=on?'#0f7a5c':'#4a514e'; c.lineWidth=on?3:1.5; c.strokeRect(x0,ya,x1-x0,yb-ya);
+    const bk=bank(q.o); if (bk){ const bs=bk.s*s, bh=Math.max(3,bk.t*s);   // Fensterbank: Leiste unter dem Fenster mit Länge
+      c.fillStyle='#dfe6ea'; c.strokeStyle='#5b6f7c'; c.lineWidth=1.2; c.fillRect(x0-bs,yb,x1-x0+2*bs,bh); c.strokeRect(x0-bs,yb,x1-x0+2*bs,bh);
+      c.fillStyle='#3d4f5b'; c.font='11px system-ui,sans-serif'; c.textAlign='center'; c.textBaseline='top';
+      c.fillText('Fensterbank '+fmt(q.w+2*bk.s)+' · T '+fmt(bk.u+bk.l), (x0+x1)/2, yb+bh+3); c.textBaseline='middle'; }
     if (isW){ c.lineWidth=1; c.beginPath(); c.moveTo((x0+x1)/2,ya); c.lineTo((x0+x1)/2,yb); c.stroke(); }
     else { c.fillStyle='#4a514e'; c.beginPath(); c.arc((q.o.swing!==g.mir)?x0+6:x1-6,(ya+yb)/2+4,2.5,0,7); c.fill(); }
     c.fillStyle='#1d2321'; c.textAlign='center'; c.font='600 12px system-ui,sans-serif';
@@ -2286,7 +2316,7 @@ function wvPanel(focusFirst){
     h=`<b>${isW?'🪟 Fenster':'🚪 Tür'}</b>
       ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}${numField('Abstand von links (Ecke '+cL+')','ou',mir?L-q.u1:q.u0)}
       <p class="muted" style="margin:2px 0">Abstand rechts (Ecke ${cR}): ${fmt(mir?q.u0:L-q.u1)}</p>
-      ${zargeFields(o, el)}
+      ${zargeFields(o, el)}${bankFields(o, el)}
       ${surfRow('Foto','o:'+o.id,o.photo,'',true)}
       <div class="row" style="margin-top:6px"><button class="b sm d" data-a="odel">Entfernen</button><button class="b sm" data-a="desel">Fertig</button></div>`;
   } else {
@@ -2325,6 +2355,8 @@ function wvApply(inp){
     save(); wvDraw(); return;
   }
   const o=(el.openings||[]).find(o=>o.id===wv.sel?.id); if(!o) return;
+  if (k==='bank'){ bankToggle(o, el, inp.checked); save(); draw(); wvRender(); return; }
+  if (/^b[suti]$|^bl$/.test(k) && o.bank){ if (num!=null) o.bank[k[1]]=num; save(); draw(); wvDraw?.(); const t=$('#wvPanel .binfo'); if (t) t.innerHTML=bankInfo(o); return; }
   if (k==='zarge'){ zargeToggle(o, el, inp.checked); save(); draw(); wvRender(); if (inp.checked) wvMark($('#wvPanel [data-k=zb]')); return; }
   if (k==='ow') o.w=num; else if (k==='oh') o.h=num; else if (k==='sill') o.sill=num;
   else if (k==='zb' && o.zarge && num!=null) o.zarge.b=num; else if (k==='zt' && o.zarge && num!=null) o.zarge.t=num;
