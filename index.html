@@ -748,6 +748,21 @@ function nearestWall(p,R){
 const zarge = o => o.type==='door' && o.zarge ? {b:o.zarge.b ?? 0.06, t:o.zarge.t ?? 0.12} : null;
 // Fläche, die von der Wand abgezogen wird: immer nur der lichte Durchgang (hinter der Zarge wird ggf. mit tapeziert)
 const opArea = o => (o.w||0)*(o.h||0);
+/* ---------- Dekorfliesen: el.decos=[{id,i,u,y,w,h,photo}] – u: Abstand vom Wandanfang (Ecke i), y: Höhe über Boden ---------- */
+function wallGrid(el,i){   // Fliesenraster des Wandbilds (falls beim Einfügen erkannt)
+  const sf=el.surf?.walls?.[i]||el.surf?.wall, t=sf&&SK().tex?.[sf.id];
+  if (!t?.grid || sf.mode==='stretch') return null;
+  return {tw:(sf.size||1)/t.grid.nx, th:(sf.size||1)*t.h/t.w/t.grid.ny};
+}
+// Wandbild in 3D beginnt bei u=L statt u=0, wenn die Wand von innen gesehen gespiegelt wäre (gleiche Bedingung wie in build3D)
+function texFlip(el,i){ const [a,b]=segPts(el,i), L=Math.hypot(b.x-a.x,b.y-a.y)||1, ux=(b.x-a.x)/L, uy=(b.y-a.y)/L, n=inNormal(el,i); return n.y*ux-n.x*uy < 0; }
+function decoSnap(el,i,d,L){   // auf das Fliesenraster einrasten (Raster beginnt am Wandbild-Ursprung und am Boden – wie in 3D)
+  const mir=texFlip(el,i);
+  const gr=wallGrid(el,i); d.u=Math.min(Math.max(0,d.u),Math.max(0,L-d.w)); d.y=Math.max(0,d.y);
+  if (!gr){ d.u=r2(d.u); d.y=r2(d.y); return; }
+  let sx = mir ? L-(d.u+d.w) : d.u; sx=Math.round(sx/gr.tw)*gr.tw; d.u = mir ? L-sx-d.w : sx;
+  d.y=Math.round(d.y/gr.th)*gr.th; d.u=Math.round(d.u*1e4)/1e4; d.y=Math.round(d.y*1e4)/1e4;
+}
 /* ---------- Fensterbank (innen): o.bank = {s: seitl. Überstand je Seite, u: Überstand in den Raum, t: Dicke, l: Tiefe in der Laibung} ---------- */
 const bank = o => o.type==='window' && o.bank ? {s:o.bank.s ?? 0.03, u:o.bank.u ?? 0.04, t:o.bank.t ?? 0.02, l:o.bank.l ?? 0.15} : null;
 function bankFields(o, el){
@@ -1233,7 +1248,7 @@ function importRoom(key){
   const all=others.flatMap(r=>r.pts), x0=all.length?Math.max(...all.map(q=>q.x))+ppmT:100, y0=all.length?Math.min(...all.map(q=>q.y)):100;
   const sx=Math.min(...R.pts.map(q=>q.x)), sy=Math.min(...R.pts.map(q=>q.y)), T=q=>({x:x0+(q.x-sx)*f, y:y0+(q.y-sy)*f});
   el.pts=R.pts.map(T); sk.els.push(el);
-  const ids=[el.surf?.floor,el.surf?.wall,el.surf?.ceil,...Object.values(el.surf?.walls||{}),...(el.openings||[]).map(o=>o.photo)];
+  const ids=[el.surf?.floor,el.surf?.wall,el.surf?.ceil,...Object.values(el.surf?.walls||{}),...(el.openings||[]).map(o=>o.photo),...(el.decos||[]).map(d=>d.photo)];
   src.els.filter(o=>o.type==='obj'&&inPoly(o.pts[0],R.pts)).forEach(o=>{ const c=JSON.parse(JSON.stringify(o)); c.id=uid(); c.pts=o.pts.map(T); sk.els.push(c); ids.push(o.surf?.front); });
   ids.filter(Boolean).forEach(sf=>{ if(src.tex?.[sf.id]) (sk.tex ||= {})[sf.id]=src.tex[sf.id]; });
   sk.ppm ||= ppmT;
@@ -1673,13 +1688,14 @@ function renderTexPanel(){
     ${surfRow('Wände','wall',sf.wall, Object.keys(sf.walls||{}).length?'Einzelne Wände haben eigene Bilder (Wandansicht).':'Eigenes Bild für eine einzelne Wand: in der Wandansicht.')}
     <p class="muted" style="margin:4px 0 0">Tipp: Boden oder Wand möglichst gerade von vorne fotografieren. Die Breite gibt an, wie viel vom echten Boden/Wand das Bild zeigt (z. B. 1 m) – danach wird es gekachelt.</p>`;
 }
-function texSet(el, key, val){   // key: floor | wall | ceil | front | w<i> | o:<Öffnungs-ID>
+function texSet(el, key, val){   // key: floor | wall | ceil | front | w<i> | o:<Öffnungs-ID> | d:<Dekor-ID>
+  if (key.startsWith('d:')){ const d=(el.decos||[]).find(d=>d.id===key.slice(2)); if(!d) return; if(val) d.photo=val; else el.decos=el.decos.filter(x=>x!==d); return; }
   if (key.startsWith('o:')){ const o=(el.openings||[]).find(o=>o.id===key.slice(2)); if(!o) return; if(val) o.photo=val; else delete o.photo; return; }
   el.surf ||= {};
   if (key[0]==='w' && key!=='wall'){ el.surf.walls ||= {}; const i=+key.slice(1); if(val) el.surf.walls[i]=val; else delete el.surf.walls[i]; }
   else if (val) el.surf[key]=val; else delete el.surf[key];
 }
-const texGet = (el,key) => key.startsWith('o:') ? (el.openings||[]).find(o=>o.id===key.slice(2))?.photo : key[0]==='w'&&key!=='wall' ? el.surf?.walls?.[+key.slice(1)] : el.surf?.[key];
+const texGet = (el,key) => key.startsWith('d:') ? (el.decos||[]).find(d=>d.id===key.slice(2))?.photo : key.startsWith('o:') ? (el.openings||[]).find(o=>o.id===key.slice(2))?.photo : key[0]==='w'&&key!=='wall' ? el.surf?.walls?.[+key.slice(1)] : el.surf?.[key];
 function texGC(){   // nicht mehr benutzte Bilder entfernen (auch Rückgängig-Schritte berücksichtigen)
   const sk=SK(); if(!sk.tex) return; const used=JSON.stringify(sk.els)+(hist[sk.id]||[]).join('');
   Object.keys(sk.tex).forEach(id=>{ if(!used.includes(id)) delete sk.tex[id]; });
@@ -1697,10 +1713,12 @@ $('#texFile').onchange = async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f||!texPick) return;
   const el=SK().els.find(x=>x.id===texPick.elId); if(!el) return;
   const pick=texPick;
-  try{ const img=await fileImage(f), old=texGet(el,pick.key), op=pick.key.startsWith('o:') ? (el.openings||[]).find(o=>o.id===pick.key.slice(2)) : null, isFront=pick.key==='front'||!!op;
+  try{ const img=await fileImage(f), old=texGet(el,pick.key), op=pick.key.startsWith('o:') ? (el.openings||[]).find(o=>o.id===pick.key.slice(2)) : null, dc=pick.key.startsWith('d:') ? (el.decos||[]).find(d=>d.id===pick.key.slice(2)) : null, isFront=pick.key==='front'||!!op||!!dc;
     const fo = op ? {front:true, aspect: op.w>0&&op.h>0 ? op.h/op.w : null, hint:`Setze die 4 Ecken genau auf die Ecken ${op.type==='door'?'des Türblatts':'des Fensters (mit Rahmen)'} – oben links, oben rechts, unten rechts, unten links. Schräg fotografiert ist kein Problem.`}
+             : dc ? {front:true, aspect: dc.h/dc.w, hint:'Setze die 4 Ecken genau auf die Ecken der Dekorfliese (jeweils auf die Fugenmitte). Mit der Lupe beim Ziehen geht es ganz genau.'}
              : isFront ? {front:true, aspect: el.w>0&&el.h>0 ? el.h/el.w : null} : {};
-    const r=await cropOpen(img, old, fo); if(!r) return;
+    const r=await cropOpen(img, old, fo);
+    if (!r){ if (dc && !dc.photo){ el.decos=el.decos.filter(x=>x!==dc); wv.sel=null; save(); wvRender(); } return; }
     const id=uid(); (SK().tex ||= {})[id]=r.t;
     pushHist(); const sf={id, size:r.size || old?.size || 1}; if (r.mode==='stretch') sf.mode='stretch';
     if (isFront){ delete sf.size; delete sf.mode; if (!op && el.w>0 && !(el.h>0)) el.h=Math.round(el.w*r.t.h/r.t.w*100)/100; }
@@ -1757,17 +1775,29 @@ function cropDraw(){
   c.beginPath(); crop.q.forEach((q,i)=>{ const [x,y]=P(q); i?c.lineTo(x,y):c.moveTo(x,y); }); c.closePath(); c.strokeStyle='#2fd39c'; c.lineWidth=2.5; c.stroke();
   crop.q.forEach((q,i)=>{ const [x,y]=P(q); c.fillStyle=crop.drag===i?'#2fd39c':'rgba(255,255,255,.9)'; c.strokeStyle='#0f7a5c'; c.lineWidth=3;
     c.beginPath(); c.arc(x,y,13,0,7); c.fill(); c.stroke(); c.fillStyle='#0f7a5c'; c.font='700 12px system-ui,sans-serif'; c.textAlign='center'; c.textBaseline='middle'; c.fillText(['↖','↗','↘','↙'][i],x,y); });
+  if (crop.drag!=null){   // Lupe: 5-fach vergrößert, in der gegenüberliegenden oberen Ecke
+    const q=crop.q[crop.drag], [px,py]=P(q), R=Math.min(85, W/4.5), Z=5, lx = px<W/2 ? W-R-10 : R+10, ly = py<R*2.6 ? H-R-10 : R+10;
+    c.save(); c.beginPath(); c.arc(lx,ly,R,0,7); c.clip(); c.fillStyle='#1d2321'; c.fillRect(lx-R,ly-R,2*R,2*R);
+    const k=s*Z; c.imageSmoothingEnabled=true; c.drawImage(crop.img, lx-q.x*k, ly-q.y*k, crop.img.naturalWidth*k, crop.img.naturalHeight*k);
+    c.beginPath(); crop.q.forEach((v,j)=>{ const X=lx+(v.x-q.x)*k, Y=ly+(v.y-q.y)*k; j?c.lineTo(X,Y):c.moveTo(X,Y); }); c.closePath(); c.strokeStyle='rgba(47,211,156,.9)'; c.lineWidth=1.5; c.stroke();
+    c.strokeStyle='#ff3b30'; c.lineWidth=1.5; c.beginPath(); c.moveTo(lx-R,ly); c.lineTo(lx-5,ly); c.moveTo(lx+5,ly); c.lineTo(lx+R,ly); c.moveTo(lx,ly-R); c.lineTo(lx,ly-5); c.moveTo(lx,ly+5); c.lineTo(lx,ly+R); c.stroke();
+    c.restore(); c.beginPath(); c.arc(lx,ly,R,0,7); c.strokeStyle='#fff'; c.lineWidth=3; c.stroke();
+  }
 }
 cropc.addEventListener('pointerdown', e=>{
   if (!crop) return; const r=cropc.getBoundingClientRect(), {s,ox,oy}=cropGeom(), x=e.clientX-r.left, y=e.clientY-r.top;
   let best=-1, bd=44; crop.q.forEach((q,i)=>{ const d=Math.hypot(ox+q.x*s-x, oy+q.y*s-y); if(d<bd){ bd=d; best=i; } });
-  if (best<0) return; crop.drag=best; cropc.setPointerCapture(e.pointerId); cropDraw();
+  if (best<0) return; crop.drag=best; crop.off={x:crop.q[best].x-(x-ox)/s, y:crop.q[best].y-(y-oy)/s};   // Abstand Finger↔Ecke merken: Ecke springt nicht unter den Finger
+  cropc.setPointerCapture(e.pointerId); cropDraw();
 });
 cropc.addEventListener('pointermove', e=>{
   if (crop?.drag==null) return; const r=cropc.getBoundingClientRect(), {s,ox,oy}=cropGeom();
-  const q=crop.q[crop.drag]; q.x=Math.min(crop.img.naturalWidth, Math.max(0,(e.clientX-r.left-ox)/s)); q.y=Math.min(crop.img.naturalHeight, Math.max(0,(e.clientY-r.top-oy)/s)); cropDraw();
+  const q=crop.q[crop.drag], f=e.pointerType==='mouse'?1:0.5;   // auf dem Handy halbe Geschwindigkeit: feiner setzen
+  crop.last ||= {x:e.clientX, y:e.clientY};
+  q.x=Math.min(crop.img.naturalWidth, Math.max(0, q.x+(e.clientX-crop.last.x)*f/s)); q.y=Math.min(crop.img.naturalHeight, Math.max(0, q.y+(e.clientY-crop.last.y)*f/s));
+  crop.last={x:e.clientX, y:e.clientY}; cropDraw();
 });
-const cropUp=()=>{ if(crop){ crop.drag=null; cropDraw(); } };
+const cropUp=()=>{ if(crop){ crop.drag=null; crop.last=null; cropDraw(); } };
 cropc.addEventListener('pointerup', cropUp); cropc.addEventListener('pointercancel', cropUp);
 function cropMode(){ $('#cropTile').classList.toggle('hidden', document.querySelector('#crop input[name=cmode]:checked').value!=='tile'); }
 $('#crop').addEventListener('change', e=>{ if(e.target.name==='cmode') cropMode(); });
@@ -1780,8 +1810,8 @@ $('#cropOk').onclick = ()=>{
   const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y), q=crop.q, wq=(d(q[0],q[1])+d(q[3],q[2]))/2, hq=(d(q[0],q[3])+d(q[1],q[2]))/2;
   const aspect = crop.front && crop.aspect ? crop.aspect : mode==='tile' && h ? h/w : hq/(wq||1);
   try{
-    const tl=mode==='tile', t=rectifyImage(crop.img, q, aspect, {seam: tl && $('#cropSeam').checked, grid: tl && $('#cropGrid').checked, flat: tl && $('#cropFlat').checked});
-    if (t.grid) toast(`Raster erkannt: ${t.grid.nx} × ${t.grid.ny} Fliesen, an den Fugen ausgerichtet`);
+    const tl=mode==='tile', t=rectifyImage(crop.img, q, aspect, {seam: tl && $('#cropSeam').checked, grid: tl && $('#cropGrid').checked, flat: tl && $('#cropFlat').checked, square: !h});
+    if (t.grid) toast(`Raster erkannt: ${t.grid.nx} × ${t.grid.ny} Fliesen, an den Fugen ausgerichtet${t.grid.sq?' (quadratisch angenommen – sonst Höhe eintragen)':''}`);
     else if (tl && $('#cropGrid').checked) toast('Kein Fugenraster erkannt – Ausschnitt bleibt wie gewählt');
     cropClose({t, size: tl ? w*(t.fx||1) : null, mode});
   }catch(err){ toast('⚠️ '+err.message); }
@@ -1811,7 +1841,10 @@ function rectifyImage(img, q, aspect, opt={}){ const seam = opt===true || opt.se
   let fx=1, grid=null, im=out;
   if (opt.flat) flattenLight(im);
   if (opt.grid){ const gx=findGrid(im,'x'), gy=findGrid(im,'y');
-    if (gx && gy){ im=cropImageData(im, gx.a, gy.a, gx.b-gx.a, gy.b-gy.a); fx=(gx.b-gx.a)/W; grid={nx:gx.n, ny:gy.n}; } }
+    if (gx && gy){ im=cropImageData(im, gx.a, gy.a, gx.b-gx.a, gy.b-gy.a); fx=(gx.b-gx.a)/W; grid={nx:gx.n, ny:gy.n};
+      if (opt.square){ const nh=Math.max(16,Math.round(im.width*gy.n/gx.n));   // keine Höhe angegeben: Fliesen als quadratisch annehmen
+        const c1=document.createElement('canvas'); c1.width=im.width; c1.height=im.height; c1.getContext('2d').putImageData(im,0,0);
+        const c2=document.createElement('canvas'); c2.width=im.width; c2.height=nh; const x2=c2.getContext('2d'); x2.drawImage(c1,0,0,im.width,nh); im=x2.getImageData(0,0,im.width,nh); grid.sq=true; } } }
   if (seam && !grid) makeSeamless(im);
   return finishTex(im, fx, grid);
 }
@@ -1968,6 +2001,10 @@ function build3D(){
       const M=new THREE.Matrix4().makeBasis(new THREE.Vector3(u.x,0,u.z), new THREE.Vector3(0,1,0), new THREE.Vector3(out.x,0,out.z)).setPosition(a.x,0,a.z);
       v3.walls.push({a, b, L, u, gaps:ops.filter(o=>o.type==='door').map(o=>[o.u0,o.u1])});
       const wm=new THREE.Mesh(geo,texMat(el.surf?.walls?.[i]||el.surf?.wall,mat.wall,{x0:0,y0:0,w:L,h:Math.max(...prS.map(p=>p.h))})); wm.applyMatrix4(M); g.add(wm); edges(geo,M);
+      (el.decos||[]).filter(d=>d.i===i).forEach(d=>{ const ph=d.photo && SK().tex?.[d.photo.id]; if(!ph) return;   // Dekorfliesen knapp vor der Wand
+        const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=ph.src; tx.colorSpace=THREE.SRGBColorSpace;
+        const pg=new THREE.PlaneGeometry(d.w*fr, d.h); if (-out.z*u.x+out.x*u.z < 0){ const uv=pg.attributes.uv; for(let k=0;k<uv.count;k++) uv.setX(k,1-uv.getX(k)); }
+        pg.translate((d.u+d.w/2)*fr, d.y+d.h/2, -0.004); const dm=new THREE.Mesh(pg,new THREE.MeshStandardMaterial({map:tx, roughness:.5, side:THREE.DoubleSide})); dm.applyMatrix4(M); g.add(dm); });
       ops.forEach(o=>{ if (o.ghost || o.dupHide) return;
         const ph=o.photo && SK().tex?.[o.photo.id];
         let pmat=null; if (ph){ const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=ph.src; tx.colorSpace=THREE.SRGBColorSpace; pmat=new THREE.MeshStandardMaterial({map:tx, roughness:.6}); }
@@ -2225,8 +2262,11 @@ function wvDraw(){
   if (ti?.complete && ti.naturalWidth){
     c.save(); c.globalAlpha=.9;
     if (sf.mode==='stretch'){ const hm=Math.max(...pr.map(p=>p.h)); c.clip(); c.drawImage(ti, Math.min(X(0),X(L)), Y(hm), L*s, hm*s); }
-    else { const pt=c.createPattern(ti,'repeat'), k=(sf.size||1)*s/ti.naturalWidth; pt.setTransform(new DOMMatrix([k,0,0,k,Math.min(X(0),X(L)),Y(0)])); c.fillStyle=pt; c.fill(); }
+    else { const pt=c.createPattern(ti,'repeat'), k=(sf.size||1)*s/ti.naturalWidth; pt.setTransform(new DOMMatrix([k,0,0,k,X(texFlip(g.el,g.i)?L:0),Y(0)])); c.fillStyle=pt; c.fill(); }
     c.restore(); }
+  (g.el.decos||[]).filter(d=>d.i===g.i).forEach(d=>{ const x0=Math.min(X(d.u),X(d.u+d.w)), y0=Y(d.y+d.h), w=d.w*s, h=d.h*s, im=d.photo&&texImg(d.photo.id);
+    if (im?.complete && im.naturalWidth) c.drawImage(im,x0,y0,w,h); else { c.fillStyle='#e9d8f5'; c.fillRect(x0,y0,w,h); }
+    const on=wv.sel?.type==='deco' && wv.sel.id===d.id; if (on){ c.strokeStyle='#0f7a5c'; c.lineWidth=3; c.strokeRect(x0,y0,w,h); } });
   c.strokeStyle='#1d2321'; c.lineWidth=2; c.stroke();
   // Schrägen hervorheben + Neigung
   c.font='600 12px system-ui,sans-serif'; c.textBaseline='middle'; const angLbl=[];
@@ -2299,6 +2339,8 @@ function wvHit(x,y){
   const g=wvGeom(), {pr,ops,X,Y}=g;
   let best=null; pr.forEach((p,j)=>{ const d=Math.hypot(X(p.u)-x,Y(p.h)-y); if (d<20 && (!best||d<best.d)) best={type:'pt',j,d}; });
   if (best) return best;
+  const ds=(g.el.decos||[]).filter(d=>d.i===g.i);
+  for (let k=ds.length-1;k>=0;k--){ const d=ds[k]; if (x>=Math.min(X(d.u),X(d.u+d.w)) && x<=Math.max(X(d.u),X(d.u+d.w)) && y>=Y(d.y+d.h) && y<=Y(d.y)) return {type:'deco',id:d.id,d}; }
   for (let k=ops.length-1;k>=0;k--){ const q=ops[k]; if (x>=Math.min(X(q.u0),X(q.u1))-4 && x<=Math.max(X(q.u0),X(q.u1))+4 && y>=Y(q.y1)-4 && y<=Y(q.y0)+4) return {type:'open',id:q.o.id,q}; }
   for (let j=1;j<pr.length;j++) if (distSeg({x,y},{x:X(pr[j-1].u),y:Y(pr[j-1].h)},{x:X(pr[j].u),y:Y(pr[j].h)})<16) return {type:'edge',j,u:g.U(x)};
   return null;
@@ -2315,6 +2357,7 @@ wvc.addEventListener('pointerdown', e=>{
     pushHist(); const cp=ensureCustom(g.el,g.i); cp.pts.splice(h.j,0,{u, h:r2(profH(cp.pts,u))});
     wv.sel={type:'pt',j:h.j}; wv.drag={type:'pt',j:h.j,hist:true,x,y}; save(); toast('Knickpunkt eingefügt – ziehen oder Höhe eintragen');
   } else if (h.type==='pt'){ wv.sel={type:'pt',j:h.j}; wv.drag={type:'pt',j:h.j,hist:false,x,y}; }
+  else if (h.type==='deco'){ wv.sel={type:'deco',id:h.id}; wv.drag={type:'deco',id:h.id,hist:false,x,y,du:g.U(x)-h.d.u,dh:g.Hh(y)-h.d.y}; }
   else { wv.sel={type:'open',id:h.id}; wv.drag={type:'open',id:h.id,hist:false,x,y,du:g.U(x)-h.q.c,dh:g.Hh(y)-h.q.y0}; }
   wvc.setPointerCapture(e.pointerId); wvRender();
 });
@@ -2329,6 +2372,9 @@ wvc.addEventListener('pointermove', e=>{
     let hh=Math.max(0.05, r2(g.Hh(y)));
     const near=pts.find((q,k)=>k!==j && Math.abs(q.h-hh)*g.s<8); if (near) hh=near.h;   // auf gleiche Höhe einrasten
     p.h=hh;
+  } else if (d.type==='deco'){
+    const dc=(el.decos||[]).find(x=>x.id===d.id); if(!dc) return;
+    dc.u=g.U(x)-d.du; dc.y=g.Hh(y)-d.dh; decoSnap(el,g.i,dc,g.L);
   } else {
     const o=(el.openings||[]).find(o=>o.id===d.id); if(!o) return;
     const w=Math.min(o.w||0.9, g.L-0.1), cu=Math.min(g.L-w/2-0.03, Math.max(w/2+0.03, g.U(x)-d.du));
@@ -2364,6 +2410,14 @@ function wvPanel(focusFirst){
       ${zargeFields(o, el)}${bankFields(o, el)}
       ${surfRow('Foto','o:'+o.id,o.photo,'',true)}
       <div class="row" style="margin-top:6px"><button class="b sm d" data-a="odel">Entfernen</button><button class="b sm" data-a="desel">Fertig</button></div>`;
+  } else if (sel?.type==='deco' && (el.decos||[]).some(d=>d.id===sel.id)){
+    const d=el.decos.find(d=>d.id===sel.id), gr=wallGrid(el,i), left=mir?L-(d.u+d.w):d.u;
+    h=`<b>✨ Dekorfliese</b> <span class="muted">· Wand ${i+1}${gr?' · rastet ins Fliesenraster ein':''}</span>
+      ${surfRow('Foto','d:'+d.id,d.photo,'',true)}
+      ${numField('Breite','dw',d.w)}${numField('Höhe','dhh',d.h)}
+      ${numField('Abstand von links','dl',r2(left))}${numField('Höhe über Boden (Unterkante)','dy',r2(d.y))}
+      <p class="muted" style="margin:2px 0">Zum Verschieben die Fliese in der Wandansicht ziehen${gr?` – sie springt auf die Fugen (Raster ${fmt(gr.tw)} × ${fmt(gr.th)})`:''}.</p>
+      <div class="row" style="margin-top:6px"><button class="b sm" data-a="ddup">⧉ Noch eine (gleiches Foto)</button><button class="b sm d" data-a="ddel">Entfernen</button><button class="b sm" data-a="desel">Fertig</button></div>`;
   } else {
     wv.sel=null;
     const gross=profArea(pr), oa=ops.reduce((a,q)=>a+opArea(q.o),0), hs=pr.map(p=>p.h);
@@ -2375,6 +2429,7 @@ function wvPanel(focusFirst){
         <tr><td>Höhe ${Math.max(...hs)-Math.min(...hs)>1e-6?'niedrigste / höchste':''}</td><td class="v">${Math.max(...hs)-Math.min(...hs)>1e-6?fmt(Math.min(...hs))+' / '+fmt(Math.max(...hs)):fmt(hs[0])}</td></tr></table>
       <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDoor">🚪 + Tür</button><button class="b sm" data-a="addWin">🪟 + Fenster</button></div>
       ${surfRow('🎨 Bild','w'+i, el.surf?.walls?.[i], el.surf?.walls?.[i]?'':(el.surf?.wall?'Ohne eigenes Bild gilt das Wandbild des Raums.':'Oberfläche für die 3D-Ansicht, z. B. Fliesen oder Tapete.'))}
+      <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDeco">✨ + Dekorfliese</button>${(el.decos||[]).filter(d=>d.i===i).length?`<span class="muted">${(el.decos||[]).filter(d=>d.i===i).length} auf dieser Wand – zum Bearbeiten antippen</span>`:''}</div>
       <p class="muted" style="margin:8px 0 2px">Vorlagen für die Oberkante:</p>
       <div class="row"><button class="b sm" data-a="pre" data-p="sl">◺ Schräge links</button><button class="b sm" data-a="pre" data-p="sr">◿ Schräge rechts</button><button class="b sm" data-a="pre" data-p="both">⌂ Giebel mit Kehlbalken</button><button class="b sm" data-a="pre" data-p="peak">▲ Spitzgiebel</button></div>
       ${el.prof?.[i]?'<div class="row" style="margin-top:6px"><button class="b sm" data-a="reset">↺ Form wieder aus Raumdaten (Höhen/Schrägen) erzeugen</button></div>':''}
@@ -2399,6 +2454,11 @@ function wvApply(inp){
     else if (j>0 && j<cp.pts.length-1) p.u=Math.min(cp.pts[j+1].u-0.005, Math.max(cp.pts[j-1].u+0.005, mir?L-num:num));
     save(); wvDraw(); return;
   }
+  if (/^(dw|dhh|dl|dy)$/.test(k)){ const d=(el.decos||[]).find(d=>d.id===wv.sel?.id); if(!d||num==null||num<0) return;
+    const left=mir?L-(d.u+d.w):d.u;
+    if (k==='dw' && num>0) d.w=num; else if (k==='dhh' && num>0) d.h=num; else if (k==='dy') d.y=num;
+    const nl = k==='dl' ? num : left; d.u = mir ? L-nl-d.w : nl;
+    save(); wvDraw(); return; }
   const o=(el.openings||[]).find(o=>o.id===wv.sel?.id); if(!o) return;
   if (k==='bank'){ bankToggle(o, el, inp.checked); save(); draw(); wvRender(); return; }
   if (/^b[suti]$|^bl$/.test(k) && o.bank){ if (num!=null) o.bank[k[1]]=num; save(); draw(); wvDraw?.(); const t=$('#wvPanel .binfo'); if (t) t.innerHTML=bankInfo(o); return; }
@@ -2426,6 +2486,15 @@ $('#wvPanel').addEventListener('click', e=>{
     const o = a==='addDoor' ? {id:uid(),type:'door',i,t:0.5,w:0.885,h:2.01,swing:false} : {id:uid(),type:'window',i,t:0.5,w:1.01,h:1.26,sill:0.9};
     (el.openings ||= []).push(o); wv.sel={type:'open',id:o.id}; save(); draw(); wvRender(true); return;
   }
+  if (a==='addDeco'){
+    const gr=wallGrid(el,i), w=gr?gr.tw:0.2, hh=gr?gr.th:0.2, hm=Math.min(...wvGeom().pr.map(p=>p.h));
+    const d={id:uid(), i, u:L/2-w/2, y:Math.min(1.2, Math.max(0,hm-hh-0.1)), w, h:hh}; decoSnap(el,i,d,L);
+    pushHist(); (el.decos ||= []).push(d); wv.sel={type:'deco',id:d.id}; wvRender();
+    texPick={elId:el.id, key:'d:'+d.id}; $('#texFile').click(); return;
+  }
+  if (a==='ddup'){ const d=(el.decos||[]).find(d=>d.id===wv.sel?.id); if(!d) return; pushHist();
+    const n={...d, id:uid(), u:d.u+d.w*2}; if (n.u+n.w>L) n.u=Math.max(0,d.u-d.w*2); decoSnap(el,i,n,L); el.decos.push(n); wv.sel={type:'deco',id:n.id}; save(); wvRender(); toast('Kopie gesetzt – jetzt an die richtige Stelle ziehen'); return; }
+  if (a==='ddel'){ pushHist(); el.decos=(el.decos||[]).filter(d=>d.id!==wv.sel?.id); wv.sel=null; texGC(); save(); wvRender(); return; }
   if (a==='odel'){ pushHist(); el.openings=(el.openings||[]).filter(o=>o.id!==wv.sel?.id); wv.sel=null; save(); draw(); wvRender(); return; }
   if (a==='pdel'){ pushHist(); const cp=ensureCustom(el,i); cp.pts.splice(wv.sel.j,1); wv.sel=null; save(); draw(); wvRender(); return; }
   if (a==='reset'){ pushHist(); delete el.prof[i]; wv.sel=null; save(); draw(); wvRender(); toast('Wandform aus Raumdaten erzeugt'); return; }
