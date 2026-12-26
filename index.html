@@ -250,7 +250,7 @@
     <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3in" title="Blick aus dem Raum">🚶 Innen</button><button class="b sm" id="v3walk" title="Durch die Räume gehen">🧭 Rundgang</button><button class="b sm" id="v3night" title="Abendlicht mit eingeschalteten Leuchten">🌙 Abend</button><button class="b sm" id="v3fit" title="Von außen, alles zeigen">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
   <div id="v3host"><button class="b ovx" id="v3x" title="3D-Ansicht schließen">✕</button><div id="v3texPanel" class="hidden"></div>
     <div id="walkUI" class="hidden"><div id="walkRooms"></div><div id="joy"><div id="joyK"></div></div></div></div>
-  <input type="file" accept="image/*" id="texFile" hidden>
+  <input type="file" accept="image/*" id="texFile" hidden><input type="file" accept="image/*" id="woodFile" hidden>
   <p class="v3hint">Ein Finger ziehen = drehen · zwei Finger = zoomen/verschieben · Maus: links drehen, Rad zoomen, rechts verschieben</p>
 </div>
 <div id="wv" class="hidden">
@@ -258,6 +258,20 @@
     <button class="b sm" id="wvUndo" title="Rückgängig">↶</button><button class="b sm p" id="wvClose">Schließen</button></div>
   <canvas id="wvc"></canvas>
   <div class="card" id="wvPanel"></div>
+</div>
+<div id="wood" class="hidden" style="position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);overflow:auto;padding:12px">
+  <div class="card" style="max-width:520px;margin:20px auto">
+    <div class="row" style="justify-content:space-between"><b>🪵 Laminat / Dielen / Holzpaneele</b><button class="b sm" id="woodClose">✕</button></div>
+    <div class="surf" style="margin:8px 0"><span class="thumb" id="woodThumb"></span><button class="b sm" id="woodPhoto">📷 Foto vom Holz (ein Brett)</button><label class="muted">oder Farbe <input type="color" id="woodColor" value="#b88a5a" style="width:44px;height:32px;padding:0;vertical-align:middle"></label></div>
+    <label class="pf"><span>Art</span><select id="woodKind"><option value="lam">Laminat / Parkett (Bretter mit Stoß)</option><option value="pan">Paneele / Profilholz (durchgehend)</option></select></label>
+    <label class="pf"><span>Brettlänge</span><input type="number" step="any" inputmode="decimal" id="woodL" value="1.285"><em class="wu">m</em></label>
+    <label class="pf"><span>Brettbreite</span><input type="number" step="any" inputmode="decimal" id="woodW" value="0.193"><em class="wu">m</em></label>
+    <label class="pf"><span>Versatz</span><select id="woodOff"><option value="2">halber Verband (½)</option><option value="3" selected>Drittelverband (⅓)</option><option value="r">wild / zufällig</option></select></label>
+    <label class="pf"><span>Verlauf</span><select id="woodDir"><option value="h">längs – Bretter waagrecht (in der Skizze von links nach rechts)</option><option value="v">quer – Bretter senkrecht (in der Skizze von oben nach unten)</option></select></label>
+    <label class="pf chk"><input type="checkbox" id="woodJ" checked><span>Fugen/Stöße dunkel betonen</span></label>
+    <p class="muted" style="margin:4px 0">Tipp: Ein Brett möglichst gerade von oben fotografieren und die 4 Ecken auf das Brett setzen. Ohne Foto wird eine Holzmaserung in der gewählten Farbe erzeugt.</p>
+    <div class="row" style="margin-top:6px"><button class="b p" id="woodGo">Übernehmen</button></div>
+  </div>
 </div>
 <div id="crop" class="hidden">
   <div class="wvbar" style="flex-wrap:wrap"><b>✂️ Ausschnitt</b><span style="flex:1"></span><button class="b sm" id="cropAll" title="Ganzes Bild verwenden">⤢ Alles</button><button class="b sm" id="cropCancel">Abbrechen</button><button class="b sm p" id="cropOk">Übernehmen</button></div>
@@ -1672,7 +1686,7 @@ function surfRow(label, key, sf, hint, simple){
     <button class="b sm" data-tp="${key}">📷 ${t?'Anderes Foto':'Foto wählen'}</button>${t?`<button class="b sm d" data-tr="${key}">✕</button>`:''}
     ${hint?`<span class="muted" style="flex-basis:100%">${hint}</span>`:''}</div>`;
   return `<div class="surf"><b>${label}</b><span class="thumb" style="${t?`background-image:url(${t.src})`:''}"></span>
-    <button class="b sm" data-tp="${key}">📷 ${t?'Anderes Bild':'Bild wählen'}</button>
+    <button class="b sm" data-tp="${key}">📷 ${t?'Anderes Bild':'Bild wählen'}</button><button class="b sm" data-tw="${key}">🪵 Holz/Laminat</button>
     ${t?`<select data-tm="${key}" style="width:auto"><option value="tile" ${sf.mode!=='stretch'?'selected':''}>wiederholen</option><option value="stretch" ${sf.mode==='stretch'?'selected':''}>ganze Fläche</option></select>
       ${sf.mode==='stretch'?'':`<label class="muted">Bild = <input type="number" step="any" inputmode="decimal" data-ts="${key}" value="${fromM(sf.size||1)}"> ${S.unit} breit</label>`}<button class="b sm d" data-tr="${key}">✕</button>`:''}
     ${hint?`<span class="muted" style="flex-basis:100%">${hint}</span>`:''}</div>`;
@@ -1728,8 +1742,9 @@ $('#texFile').onchange = async e=>{
   catch(err){ toast('⚠️ '+err.message); }
 };
 function texClick(e, elId){
-  const b=e.target.closest('[data-tp],[data-tr]'); if(!b) return false;
+  const b=e.target.closest('[data-tp],[data-tr],[data-tw]'); if(!b) return false;
   const el=SK().els.find(x=>x.id===elId); if(!el) return true;
+  if (b.dataset.tw){ woodOpen(elId, b.dataset.tw); return true; }
   if (b.dataset.tp){ texPick={elId, key:b.dataset.tp}; $('#texFile').click(); }
   else { pushHist(); texSet(el,b.dataset.tr,null); texGC(); texChanged(); }
   return true;
@@ -1743,6 +1758,69 @@ function texSize(e, elId){
 $('#v3tex').onclick = ()=>{ const p=$('#v3texPanel'); p.classList.toggle('hidden'); if(!p.classList.contains('hidden')) renderTexPanel(); };
 $('#v3texPanel').addEventListener('click', e=>{ if(e.target.id==='v3texClose'){ $('#v3texPanel').classList.add('hidden'); return; } texClick(e, texRoomId); });
 $('#v3texPanel').addEventListener('change', e=>{ if(e.target.id==='texRoom'){ texRoomId=e.target.value; renderTexPanel(); return; } texSize(e, texRoomId); });
+/* ---------- Holz: Laminat-/Dielen-/Paneel-Muster erzeugen (nahtlos wiederholbar) ---------- */
+let wood=null;   // {elId, key, img (entzerrtes Brett) }
+function woodOpen(elId, key){
+  wood={elId, key, img:null}; $('#woodThumb').style.backgroundImage=''; document.querySelectorAll('#wood .wu').forEach(x=>x.textContent=S.unit);
+  const isCeil=key==='ceil', isWall=key==='wall'||/^w\d/.test(key);
+  if (isCeil||isWall){ $('#woodKind').value='pan'; $('#woodW').value=fromM(0.096); } else { $('#woodKind').value='lam'; $('#woodW').value=fromM(0.193); }
+  $('#woodL').value=fromM(1.285); woodKind(); $('#wood').classList.remove('hidden');
+}
+function woodKind(){ const pan=$('#woodKind').value==='pan'; $('#woodL').closest('.pf').style.display=pan?'none':''; $('#woodOff').closest('.pf').style.display=pan?'none':''; }
+$('#woodKind').onchange=woodKind;
+$('#woodClose').onclick=()=>{ $('#wood').classList.add('hidden'); wood=null; };
+$('#woodPhoto').onclick=()=>$('#woodFile').click();
+$('#woodFile').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f||!wood) return;
+  try{ const img=await fileImage(f); $('#wood').classList.add('hidden');
+    const r=await cropOpen(img, null, {front:true, hint:'Setze die 4 Ecken auf ein einzelnes Brett (oder ein Stück davon) – die Lupe hilft beim genauen Setzen.'});
+    $('#wood').classList.remove('hidden'); if(!r) return;
+    const im=new Image(); im.src=r.t.src; await im.decode(); wood.img=im; $('#woodThumb').style.backgroundImage=`url(${r.t.src})`; }
+  catch(err){ $('#wood').classList.remove('hidden'); toast('⚠️ '+err.message); } };
+function woodProc(color, W, H){   // Maserung ohne Foto: Farbe + Längsstreifen + Rauschen
+  const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d'); x.fillStyle=color; x.fillRect(0,0,W,H);
+  for (let i=0;i<H;i+=1){ const v=Math.sin(i*0.35+Math.sin(i*0.05)*4)*0.5+Math.sin(i*1.7)*0.25+(Math.random()-.5)*0.3; x.fillStyle=v>0?`rgba(255,240,220,${v*0.10})`:`rgba(60,30,10,${-v*0.16})`; x.fillRect(0,i,W,1); }
+  for (let k=0;k<6;k++){ const y0=Math.random()*H, amp=H*(0.05+Math.random()*0.1), ph=Math.random()*7; x.strokeStyle=`rgba(80,45,15,${0.10+Math.random()*0.1})`; x.lineWidth=1+Math.random()*2; x.beginPath();   // geschwungene Jahresringe
+    for (let xx=0; xx<=W; xx+=8){ const yy=y0+Math.sin(xx/W*Math.PI*2*(1+k%3)+ph)*amp; xx?x.lineTo(xx,yy):x.moveTo(xx,yy); } x.stroke(); }
+  return c;
+}
+function woodMake(o){
+  // o: {img|null, color, pan, L, Wb, off, dir, joints}
+  const pan=o.pan, Wb=o.Wb, L=pan ? 2.4 : o.L, R = pan ? 4 : o.off==='r' ? 6 : +o.off;
+  const realW=L, realH=R*Wb, ppm=Math.min(600, 1600/realW, 1600/realH), W=Math.round(realW*ppm), H=Math.round(realH*ppm);
+  const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d');
+  const bw=Math.round(L*ppm), bh=H/R;
+  const src = o.img || woodProc(o.color, 1200, Math.round(1200*Wb/Math.max(L,0.6)));
+  const sw=src.naturalWidth||src.width, sh=src.naturalHeight||src.height;
+  let seed=7; const rnd=()=>{ seed=(seed*9301+49297)%233280; return seed/233280; };
+  for (let r=0;r<R;r++){
+    const offs = pan ? 0 : o.off==='r' ? rnd()*bw : (r*bw/R)%bw, y0=r*bh;
+    for (let k=-1;k<=1;k++){ const x0=offs+k*bw;
+      // Ausschnitt aus dem Holzbild: Seitenverhältnis wie das Brett, zufällige Stelle (bei kurzem Foto: gestreckt)
+      const ar=bw/bh, cw=Math.min(sw, sh*ar), ch=cw/ar>sh ? sh : cw/ar, sx=rnd()*(sw-cw), sy=rnd()*(sh-ch);
+      const flip=rnd()<0.5; x.save(); x.beginPath(); x.rect(0,y0,W,bh); x.clip();
+      if (flip){ x.translate(2*x0+bw,0); x.scale(-1,1); }
+      x.drawImage(src, sx, sy, cw, ch, x0, y0, bw, bh); x.restore();
+      const v=(rnd()-.5)*0.16; x.fillStyle=v>0?`rgba(255,255,255,${v})`:`rgba(0,0,0,${-v})`; x.fillRect(Math.max(0,x0),y0,Math.min(W,x0+bw)-Math.max(0,x0),bh);
+      if (o.joints && !pan){ x.fillStyle='rgba(40,25,10,.55)'; [x0, x0+bw].forEach(xx=>{ const q=((Math.round(xx)%W)+W)%W; x.fillRect(q-1,y0,2,bh); }); }
+    }
+    if (o.joints){ x.fillStyle='rgba(40,25,10,.5)'; x.fillRect(0,Math.round(y0),W,2); if (pan){ x.fillStyle='rgba(255,255,255,.25)'; x.fillRect(0,Math.round(y0)+2,W,1); } }
+  }
+  let out=c, size=realW;
+  if (o.dir==='v'){ out=document.createElement('canvas'); out.width=H; out.height=W; const y=out.getContext('2d'); y.translate(H,0); y.rotate(Math.PI/2); y.drawImage(c,0,0); size=realH; }
+  const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data; let rr=0,gg=0,bb=0; for(let j=0;j<data.length;j+=16){ rr+=data[j]; gg+=data[j+1]; bb+=data[j+2]; } const n=data.length/16;
+  const avg='#'+[rr,gg,bb].map(v=>Math.round(v/n).toString(16).padStart(2,'0')).join('');
+  return {t:{src:out.toDataURL('image/jpeg',0.85), w:out.width, h:out.height, avg}, size};
+}
+$('#woodGo').onclick=()=>{
+  if (!wood) return; const el=SK().els.find(x=>x.id===wood.elId); if(!el){ $('#wood').classList.add('hidden'); return; }
+  const num=id=>{ const v=parseFloat(String($(id).value).replace(',','.')); return v>0?toM(v):null; };
+  const pan=$('#woodKind').value==='pan', L=num('#woodL'), Wb=num('#woodW');
+  if (!Wb || (!pan && !L)){ toast('Bitte Brettlänge und -breite eintragen'); return; }
+  const r=woodMake({img:wood.img, color:$('#woodColor').value, pan, L, Wb, off:$('#woodOff').value, dir:$('#woodDir').value, joints:$('#woodJ').checked});
+  const id=uid(); (SK().tex ||= {})[id]=r.t; pushHist(); texSet(el, wood.key, {id, size:r.size}); texGC(); texPick={elId:el.id, key:wood.key};
+  if (wood.key==='ceil' && v3 && !v3.ceil){ v3.ceil=true; upd3DButtons(); }
+  $('#wood').classList.add('hidden'); wood=null; texChanged(); toast('Holzmuster übernommen');
+};
 /* ---------- Ausschnitt-Editor: 4 Ecken im Foto wählen, Perspektive entzerren, nahtlos kacheln oder auf die ganze Fläche ziehen ---------- */
 let crop=null;   // {img, q:[4 Punkte in Bildpixeln], drag, done(res)}
 const cropc=$('#cropc'), cctx=cropc.getContext('2d');
