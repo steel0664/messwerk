@@ -188,13 +188,13 @@
       <button class="b sm d" id="skDel">Löschen</button>
     </div>
     <div class="toolbar" id="skTools">
-      <button class="b sm act" data-tool="line">📐 Maßlinie</button>
+      <button class="b sm" data-tool="line">📐 Maßlinie</button>
       <button class="b sm" data-tool="wall">🏠 Raum</button>
       <button class="b sm" data-tool="door">🚪 Tür</button>
       <button class="b sm" data-tool="window">🪟 Fenster</button>
       <button class="b sm" data-tool="obj">📦 Objekt</button>
       <button class="b sm" data-tool="text">🔤 Text</button>
-      <button class="b sm" data-tool="select">👆 Auswählen</button>
+      <button class="b sm act" data-tool="select">👆 Auswählen</button>
       <button class="b sm" id="skUndo">↶ Rückgängig</button>
       <button class="b sm" id="skPng">PNG-Export</button>
       <button class="b sm p" id="sk3d">🧊 3D-Ansicht</button>
@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Linie ziehen → wird ausgewählt → nächste Lasermessung wird zugewiesen.</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Ziehen verschiebt.</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -620,7 +620,7 @@ const _fmt = fmt; fmt = (v,k)=> k==='num' ? (+v).toLocaleString('de-DE',{maximum
 
 /* ================= Skizze / Foto ================= */
 const cv = $('#cv'), ctx = cv.getContext('2d');
-let skTool='line', skSelected=null, drag=null, imgCache={}, skFocusEl=null;
+let skTool='select', skSelected=null, drag=null, imgCache={}, skFocusEl=null;
 const SK = () => { const p=P(); return p.sketches.find(s=>s.id===p.curSketch) || p.sketches[0]; };
 function ensureSketch(){ const p=P(); if(!p.sketches.length){ p.sketches.push({id:uid(),name:'Skizze 1',bg:null,els:[],w:1200,h:800}); } if(!SK()||!p.curSketch) p.curSketch=p.sketches[0].id; }
 function renderSkSel(){
