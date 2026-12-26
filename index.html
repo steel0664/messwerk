@@ -268,7 +268,9 @@
     <div id="cropTile">
       <label class="pf"><span>Breite des Ausschnitts in echt</span><input type="number" step="any" inputmode="decimal" id="cropW"><em id="cropUnit1">m</em></label>
       <label class="pf"><span>Höhe in echt (optional)</span><input type="number" step="any" inputmode="decimal" id="cropH" placeholder="automatisch"><em id="cropUnit2">m</em></label>
-      <label class="pf chk"><input type="checkbox" id="cropSeam" checked><span>Nahtlos (Übergänge zwischen den Wiederholungen weich überblenden)</span></label>
+      <label class="pf chk"><input type="checkbox" id="cropGrid" checked><span>Fliesen/Raster: an den Fugen ausrichten, damit die Wiederholungen genau aneinanderpassen</span></label>
+      <label class="pf chk"><input type="checkbox" id="cropFlat" checked><span>Licht ausgleichen (Schatten und Helligkeitsverlauf aus dem Foto entfernen)</span></label>
+      <label class="pf chk"><input type="checkbox" id="cropSeam"><span>Ränder weich überblenden (nur für Muster ohne Fugen, z. B. Putz, Teppich)</span></label>
     </div>
     <label class="pf chk"><input type="radio" name="cmode" value="stretch"><span><b>Auf die ganze Fläche ziehen</b> – z. B. wenn das Foto die ganze Wand / den ganzen Boden zeigt</span></label></div>
   </div>
@@ -1778,12 +1780,14 @@ $('#cropOk').onclick = ()=>{
   const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y), q=crop.q, wq=(d(q[0],q[1])+d(q[3],q[2]))/2, hq=(d(q[0],q[3])+d(q[1],q[2]))/2;
   const aspect = crop.front && crop.aspect ? crop.aspect : mode==='tile' && h ? h/w : hq/(wq||1);
   try{
-    const t=rectifyImage(crop.img, q, aspect, mode==='tile' && $('#cropSeam').checked);
-    cropClose({t, size: mode==='tile' ? w : null, mode});
+    const tl=mode==='tile', t=rectifyImage(crop.img, q, aspect, {seam: tl && $('#cropSeam').checked, grid: tl && $('#cropGrid').checked, flat: tl && $('#cropFlat').checked});
+    if (t.grid) toast(`Raster erkannt: ${t.grid.nx} × ${t.grid.ny} Fliesen, an den Fugen ausgerichtet`);
+    else if (tl && $('#cropGrid').checked) toast('Kein Fugenraster erkannt – Ausschnitt bleibt wie gewählt');
+    cropClose({t, size: tl ? w*(t.fx||1) : null, mode});
   }catch(err){ toast('⚠️ '+err.message); }
 };
 addEventListener('resize', ()=>{ if(crop) cropDraw(); });
-function rectifyImage(img, q, aspect, seam){
+function rectifyImage(img, q, aspect, opt={}){ const seam = opt===true || opt.seam;
   // Quellbild (max. 2048 px) einlesen
   const k=Math.min(1,2048/Math.max(img.naturalWidth,img.naturalHeight)), sw=Math.round(img.naturalWidth*k), sh=Math.round(img.naturalHeight*k);
   const sc=document.createElement('canvas'); sc.width=sw; sc.height=sh; const sx=sc.getContext('2d'); sx.drawImage(img,0,0,sw,sh);
@@ -1804,11 +1808,52 @@ function rectifyImage(img, q, aspect, seam){
       const i00=(y0*sw+x0)*4, i10=i00+4, i01=i00+sw*4, i11=i01+4, j=(y*W+x)*4;
       for (let ch=0;ch<3;ch++) o[j+ch]=(src[i00+ch]*(1-fx)+src[i10+ch]*fx)*(1-fy)+(src[i01+ch]*(1-fx)+src[i11+ch]*fx)*fy;
       o[j+3]=255; } }
-  if (seam) makeSeamless(out);
+  let fx=1, grid=null, im=out;
+  if (opt.flat) flattenLight(im);
+  if (opt.grid){ const gx=findGrid(im,'x'), gy=findGrid(im,'y');
+    if (gx && gy){ im=cropImageData(im, gx.a, gy.a, gx.b-gx.a, gy.b-gy.a); fx=(gx.b-gx.a)/W; grid={nx:gx.n, ny:gy.n}; } }
+  if (seam && !grid) makeSeamless(im);
+  return finishTex(im, fx, grid);
+}
+function finishTex(out, fx, grid){
+  const o=out.data, W=out.width, H=out.height;
   let r=0,gg=0,bb=0; for (let j=0;j<o.length;j+=4){ r+=o[j]; gg+=o[j+1]; bb+=o[j+2]; } const np=o.length/4;
   const avg='#'+[r,gg,bb].map(v=>Math.round(v/np).toString(16).padStart(2,'0')).join('');
   const oc=document.createElement('canvas'); oc.width=W; oc.height=H; oc.getContext('2d').putImageData(out,0,0);
-  return {src:oc.toDataURL('image/jpeg',0.85), w:W, h:H, avg};
+  return {src:oc.toDataURL('image/jpeg',0.85), w:W, h:H, avg, fx, grid};
+}
+function cropImageData(im, x0, y0, w, h){
+  const out=new ImageData(w,h); for (let y=0;y<h;y++) out.data.set(im.data.subarray(((y0+y)*im.width+x0)*4, ((y0+y)*im.width+x0+w)*4), y*w*4); return out;
+}
+// Helligkeitsverlauf entfernen: durch eine stark weichgezeichnete Kopie teilen
+function flattenLight(im){
+  const W=im.width, H=im.height, d=im.data, n=8, sw=Math.max(2,Math.round(n*W/Math.max(W,H))), sh=Math.max(2,Math.round(n*H/Math.max(W,H)));
+  const c1=document.createElement('canvas'); c1.width=W; c1.height=H; c1.getContext('2d').putImageData(im,0,0);
+  const c2=document.createElement('canvas'); c2.width=sw; c2.height=sh; const x2=c2.getContext('2d'); x2.imageSmoothingQuality='high'; x2.drawImage(c1,0,0,sw,sh);
+  const c3=document.createElement('canvas'); c3.width=W; c3.height=H; const x3=c3.getContext('2d'); x3.imageSmoothingEnabled=true; x3.imageSmoothingQuality='high'; x3.filter='blur('+Math.round(Math.max(W,H)/16)+'px)'; x3.drawImage(c2,0,0,W,H);
+  const L=x3.getImageData(0,0,W,H).data; let m=0; for (let j=0;j<L.length;j+=4) m+=L[j]+L[j+1]+L[j+2]; m/=L.length/4;
+  for (let j=0;j<d.length;j+=4){ const f=m/Math.max(30, L[j]+L[j+1]+L[j+2]); d[j]=Math.min(255,d[j]*f); d[j+1]=Math.min(255,d[j+1]*f); d[j+2]=Math.min(255,d[j+2]*f); }
+}
+// Fugenraster finden: Helligkeitsprofil (Fugen = dunkle Linien), Periode per Autokorrelation, dann an Fugenmitten zuschneiden
+function findGrid(im, axis){
+  const W=im.width, H=im.height, d=im.data, N=axis==='x'?W:H, M=axis==='x'?H:W, pr=new Float64Array(N);
+  // Fugen-Signal: wie viel dunkler ein Pixel ist als seine Nachbarn quer zur Fuge (±r px), Ausreißer (Dekor, Kanten) begrenzt
+  const lum=(x,y)=>{ const j=(y*W+x)*4; return d[j]+d[j+1]+d[j+2]; }, r=Math.max(3,Math.round(N/120)), q=new Float64Array(N);
+  for (let i=r;i<N-r;i++){ let s=0,c=0; for (let k=0;k<M;k+=2){ const v = axis==='x' ? (lum(i-r,k)+lum(i+r,k))/2-lum(i,k) : (lum(k,i-r)+lum(k,i+r))/2-lum(k,i); s+=Math.max(0,Math.min(60,v)); c++; } q[i]=s/c; }
+  { const sm=Float64Array.from(q); for (let i=1;i<N-1;i++) q[i]=(sm[i-1]+2*sm[i]+sm[i+1])/4; }
+  // Kamm-Suche: Periode P und Phase, bei denen die Zähne im Mittel am dunkelsten (= auf Fugen) liegen; mind. 3 Fugen im Bild
+  const mean=q.reduce((a,v)=>a+v,0)/N||1e-9, at=i=>Math.max(q[Math.max(0,i-1)],q[i],q[Math.min(N-1,i+1)]);
+  const cands=[];
+  for (let P2=N/12; P2<=N/2; P2+=0.5){ let bs=-1, bp=0; for (let ph=0; ph<P2; ph++){ let s2=0,c=0; for (let x=ph; x<N; x+=P2){ s2+=at(Math.round(x)); c++; } if (c>=3 && s2/c>bs){ bs=s2/c; bp=ph; } } if (bs>0) cands.push({P:P2, ph:bp, sc:bs/mean}); }
+  if (!cands.length) return null;
+  const top=Math.max(...cands.map(c=>c.sc)); if (top<2.2) return null;        // Fugen müssen sich klar abheben
+  const pick=cands.find(c=>c.sc>=top*0.85);                                   // kleinste Periode, die fast so gut ist (sonst wird gern das Doppelte gewählt)
+  const P=pick.P, bp=Math.round(pick.ph);
+  // Periode über alle Fugen genauer bestimmen (lokale Minima bei jeder Fuge suchen, lineare Regression)
+  const xs=[]; for (let x=pick.ph;x<N;x+=P){ const i=Math.round(x); let bi=i, bv=-1; for (let t=-Math.round(P*0.08);t<=Math.round(P*0.08);t++){ const ii=i+t; if (ii>=0&&ii<N&&q[ii]>bv){ bv=q[ii]; bi=ii; } } xs.push(bi); }
+  if (xs.length<2) return null;
+  const n=xs.length-1, a=xs[0], b=xs[n];
+  return b-a > N*0.3 ? {a, b, n, P:(b-a)/n} : null;
 }
 function makeSeamless(im){   // Ränder überblenden: Bild mit seiner um die Hälfte verschobenen Kopie mischen
   const W=im.width, H=im.height, s=im.data, cp=new Uint8ClampedArray(s), bx=W*0.25, by=H*0.25;
