@@ -742,6 +742,22 @@ function nearestWall(p,R){
     for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i), r=projSeg(p,a,b); if(r.d<R && (!best||r.d<best.d)) best={el,i,t:Math.max(0.05,Math.min(0.95,r.t)),d:r.d}; } });
   return best;
 }
+/* ---------- Türzarge: o.zarge = {b: Bekleidungsbreite (Spiegel), t: Zargentiefe = Wandstärke} ---------- */
+const zarge = o => o.type==='door' && o.zarge ? {b:o.zarge.b ?? 0.06, t:o.zarge.t ?? 0.12} : null;
+// Fläche, die von der Wand abgezogen wird: bei Türen mit Zarge das Außenmaß der Zarge
+const opArea = o => { const z=zarge(o); return z ? ((o.w||0)+2*z.b)*((o.h||0)+z.b) : (o.w||0)*(o.h||0); };
+function zargeFields(o, el){
+  if (o.type!=='door') return '';
+  const z=zarge(o);
+  return `<label class="pf chk"><input type="checkbox" data-k="zarge" ${z?'checked':''}><span>Türzarge einzeichnen (Breite/Höhe oben = lichter Durchgang)</span></label>`
+    + (z ? numField('Bekleidungsbreite (Zargenspiegel)','zb',z.b)+numField('Zargentiefe (Wandstärke)','zt',z.t)
+      +`<p class="muted zinfo" style="margin:2px 0">Zargen-Außenmaß: <b>${fmt((o.w||0)+2*z.b)} × ${fmt((o.h||0)+z.b)}</b> · lichter Durchgang ${fmt(o.w)} × ${fmt(o.h)}</p>` : '');
+}
+function zargeToggle(o, el, on){
+  if (!on){ delete o.zarge; return; }
+  const pw=el ? partnerWalls(el,o.i) : [], t=pw.length ? Math.round((pw[0].dist+0.01)*100)/100 : 0.12;   // bei angedockten Räumen: Wandstärke aus dem Andocken
+  o.zarge={b:0.06, t: Math.max(0.06,t)};
+}
 // Nachbarwände (anderer Raum, gegenüberliegend, höchstens 0,6 m entfernt) einer Wand – für gemeinsame Türen
 function partnerWalls(el,i){
   const ppm=roomPPM(el)||SK().ppm||60, [a,b]=segPts(el,i), L=Math.hypot(b.x-a.x,b.y-a.y)||1, u={x:(b.x-a.x)/L,y:(b.y-a.y)/L}, nA=inNormal(el,i), res=[];
@@ -987,6 +1003,7 @@ function renderPanel(focusFirst){
       ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}
       <label class="pf"><span>Position auf der Wand</span><input type="range" min="0.05" max="0.95" step="0.01" data-k="ot" value="${o.t}" style="flex:1"></label>
       <div class="row"><button class="b sm" data-a="flip">${isW?'In Tür umwandeln':'In Fenster umwandeln'}</button>${!isW?'<button class="b sm" data-a="swing">Anschlag wechseln</button>':''}</div>
+      ${zargeFields(o, s.el)}
       ${!isW ? (()=>{ const pw=partnerWalls(s.el,o.i), other=pw[0]?.r; const A=esc(s.el.name||'Raum'), B=other?esc(other.name||'Raum'):'außen';
         return `<div class="row" style="margin-top:4px"><span class="muted">Öffnet in:</span><button class="b sm${!o.out?' p':''}" data-a="into" data-v="0">${other?'🚪 '+A:'nach innen ('+A+')'}</button><button class="b sm${o.out?' p':''}" data-a="into" data-v="1">${other?'🚪 '+B:'nach außen'}</button></div>`; })() : ''}
       ${surfRow('Foto','o:'+o.id,o.photo,(isW?'Fenster':'Tür')+' von vorne fotografieren und die 4 Ecken auf '+(isW?'die Fensterecken':'die Ecken des Türblatts')+' setzen – erscheint in der 3D-Ansicht.',true)}`;
@@ -1025,14 +1042,18 @@ function applyPanel(inp){
     case 'ow': s.o.w=num; break;
     case 'oh': s.o.h=num; break;
     case 'sill': s.o.sill=num; break;
+    case 'zb': if (s.o.zarge && num!=null) s.o.zarge.b=num; break;
+    case 'zt': if (s.o.zarge && num!=null) s.o.zarge.t=num; break;
     case 'ot': s.o.t=v; break;
     default: return;
   }
   save(); draw();
+  if (s.o?.zarge && /^(zb|zt|ow|oh)$/.test(k)){ const t=$('#skPanel .zinfo'); if (t){ const z=zarge(s.o); t.innerHTML=`Zargen-Außenmaß: <b>${fmt((s.o.w||0)+2*z.b)} × ${fmt((s.o.h||0)+z.b)}</b> · lichter Durchgang ${fmt(s.o.w)} × ${fmt(s.o.h)}`; } }
 }
 $('#skPanel').addEventListener('focusin', e=>{ if(e.target.type==='number' && !e.target.dataset.deg) markFocus(e.target); });
 $('#skPanel').addEventListener('input', e=>{ if(e.target.type!=='checkbox') applyPanel(e.target); });
 $('#skPanel').addEventListener('change', e=>{
+  if (e.target.dataset.k==='zarge'){ const s=skSelected; pushHist(); zargeToggle(s.o, s.el, e.target.checked); save(); renderPanel(); draw(); if (e.target.checked) markFocus($('#skPanel [data-k=zb]')); return; }
   if (/^dk(I|To|J)$/.test(e.target.dataset.k||'')){ const k=e.target.dataset.k; dockUI[k==='dkI'?'i':k==='dkTo'?'to':'j']=e.target.value; dockUI.open=true; if(k==='dkTo') dockUI.j=null; renderPanel(); return; }
   if (e.target.dataset.k==='seg'){ applyScale(skSelected.el); save(); draw(); return; }
   if (e.target.dataset.k==='value' && skSelected.type==='line'){ scaleLine(skSelected.el); save(); draw(); return; }
@@ -1338,7 +1359,7 @@ function roomCalc(el){
   ops.forEach(o=>{ if(o.w==null||o.h==null) missing.push((o.type==='door'?'Tür':'Fenster')+' in Wand '+(o.i+1)); });
   const r={A:polyArea(el), P:el.vals.every(v=>v!=null)?el.vals.reduce((a,b)=>a+b,0):null, H, missing,
            doors:ops.filter(o=>o.type==='door').length, windows:ops.filter(o=>o.type==='window').length,
-           openArea:ops.reduce((a,o)=>a+(o.w||0)*(o.h||0),0), hasSlope:Object.keys(slopes).length>0};
+           openArea:ops.reduce((a,o)=>a+opArea(o),0), hasSlope:Object.keys(slopes).length>0};
   if (H==null) return r;
   const hs=el.pts.map((_,i)=>hAt(i)); r.Hmin=Math.min(...hs); r.Hmax=Math.max(...hs); r.varied = r.Hmax-r.Hmin > 1e-6;
   if (r.P==null) return r;
@@ -1384,7 +1405,7 @@ function roomRows(r){
 }
 function wallAreas(el){   // je Wand: brutto (Wandform), Öffnungen, netto – null wenn Länge oder Höhe fehlt
   return Array.from({length:wallSegs(el)},(_,i)=>{
-    const ops=(el.openings||[]).filter(o=>o.i===i), oa=ops.reduce((a,o)=>a+(o.w||0)*(o.h||0),0);
+    const ops=(el.openings||[]).filter(o=>o.i===i), oa=ops.reduce((a,o)=>a+opArea(o),0);
     const ok = el.vals[i]>0 && (el.height!=null || el.prof?.[i]);
     const gross = ok ? profArea(wallProfile(el,i)) : null;
     return {i, L:el.vals[i], gross, oa, net: gross!=null ? Math.max(0,gross-oa) : null,
@@ -1521,6 +1542,12 @@ function drawOpening(el,o,ppm,sc,tf=1){
   if (o.type==='window'){
     [-3,0,3].forEach(d=>ln({x:p1.x+nv.x*d*sc,y:p1.y+nv.y*d*sc},{x:p2.x+nv.x*d*sc,y:p2.y+nv.y*d*sc}));
   } else {
+    const z=zarge(o); if (z){ const zb=z.b*(ppm||60), zt=z.t*(ppm||60), u=g.u;   // Zarge im Grundriss: Bekleidung + Futter an beiden Laibungen
+      ctx.save(); ctx.fillStyle='rgba(138,122,98,.35)'; ctx.strokeStyle=col; ctx.lineWidth=1.2*sc;
+      [[p1,-1],[p2,1]].forEach(([pp,sg])=>{ const q=[pp, {x:pp.x+u.x*sg*zb,y:pp.y+u.y*sg*zb}];
+        const poly=[{x:q[0].x+nv.x*2*sc,y:q[0].y+nv.y*2*sc},{x:q[1].x+nv.x*2*sc,y:q[1].y+nv.y*2*sc},{x:q[1].x-nv.x*zt,y:q[1].y-nv.y*zt},{x:q[0].x-nv.x*zt,y:q[0].y-nv.y*zt}];
+        ctx.beginPath(); poly.forEach((v,k)=>k?ctx.lineTo(v.x,v.y):ctx.moveTo(v.x,v.y)); ctx.closePath(); ctx.fill(); ctx.stroke(); });
+      ctx.restore(); }
     const sv = o.out ? {x:-nv.x,y:-nv.y} : nv;   // Öffnungsrichtung: in diesen Raum oder hinaus / in den Nachbarraum
     const hinge=o.swing?p2:p1, other=o.swing?p1:p2, r=2*half, tip={x:hinge.x+sv.x*r,y:hinge.y+sv.y*r};
     ln(hinge,tip);
@@ -1529,7 +1556,7 @@ function drawOpening(el,o,ppm,sc,tf=1){
   }
   ctx.restore();
   const f=v=>v==null?'?':(v*UNITS[S.unit].f).toLocaleString('de-DE',{maximumFractionDigits:UNITS[S.unit].d});
-  const t=(o.type==='door'?'T ':'F ')+f(o.w)+'×'+f(o.h)+(o.type==='window'&&o.sill!=null?' · Br '+f(o.sill):'');
+  const zz=zarge(o), t=(o.type==='door'?'T ':'F ')+f(o.w)+'×'+f(o.h)+(o.type==='window'&&o.sill!=null?' · Br '+f(o.sill):'')+(zz?' · Z '+f(zz.b)+'/'+f(zz.t):'');
   // Abstand so wählen, dass die Beschriftung komplett im Raum liegt (abhängig von Textbreite und Wandrichtung)
   ctx.font=`600 ${15*sc*0.75*tf}px system-ui,sans-serif`; const tw=ctx.measureText(t).width/2+8*sc, th=11*sc*tf;
   const off=(o.type==='door'?2*half:6*sc) + Math.abs(nv.x)*tw + Math.abs(nv.y)*th + 8*sc;
@@ -1881,6 +1908,10 @@ function build3D(){
           if (pmat){ pmat.side=THREE.DoubleSide;   // Foto von innen gesehen nicht gespiegelt (abhängig von der Zeichenrichtung des Raums)
             if (-out.z*u.x+out.x*u.z < 0){ const uv=pg.attributes.uv; for(let k=0;k<uv.count;k++) uv.setX(k,1-uv.getX(k)); } }
           pg.translate((o.u0+o.u1)/2,(o._s0+o._top)/2,depth/2); const gm=new THREE.Mesh(pg,pmat||mat.glass); gm.applyMatrix4(M); g.add(gm); }
+        const zg=zarge(o); if (zg){   // Türzarge: zwei Seitenteile und Kopfstück, etwas vor der Wand
+          const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05), zd=Math.max(outZ, zg.t)+0.03, zm=(v3.mats ||= {}).zarge ||= new THREE.MeshStandardMaterial({color:0xf4f1ea, roughness:.6});
+          [[o.u0-zg.b/2, h/2+zg.b/2, zg.b, h+zg.b],[o.u1+zg.b/2, h/2+zg.b/2, zg.b, h+zg.b],[(o.u0+o.u1)/2, h+zg.b/2, o.u1-o.u0, zg.b]].forEach(([cu,cy,w,hh])=>{
+            const bx=new THREE.BoxGeometry(w,hh,zd); bx.translate(cu,cy,zd/2-0.015); const m=new THREE.Mesh(bx,zm); m.applyMatrix4(M); g.add(m); edges(bx,M); }); }
         if (o.type==='door'){ // geöffnetes Türblatt
           const h=Math.min(o.h||2, minH(o.u0,o.u1)-0.05), lg=new THREE.BoxGeometry(0.04,h,o.w);
           const hingeU=o.swing?o.u1:o.u0; lg.translate(0,h/2, o.out ? outZ+o.w/2 : -o.w/2); const lm=new THREE.Mesh(lg, pmat ? [pmat,pmat,mat.door,mat.door,mat.door,mat.door] : mat.door);
@@ -2150,6 +2181,10 @@ function wvDraw(){
   // Öffnungen
   ops.forEach(q=>{ const isW=q.o.type==='window', on=sel?.type==='open' && sel.id===q.o.id;
     const x0=Math.min(X(q.u0),X(q.u1)), x1=Math.max(X(q.u0),X(q.u1)), ya=Y(q.y1), yb=Y(q.y0);
+    const z=zarge(q.o); if (z){ const zb=z.b*s;   // Zarge: Bekleidung rund um den Durchgang, Außenmaß oben
+      c.fillStyle='#f7f4ec'; c.strokeStyle='#8a7a62'; c.lineWidth=1.5; c.fillRect(x0-zb,ya-zb,x1-x0+2*zb,yb-ya+zb); c.strokeRect(x0-zb,ya-zb,x1-x0+2*zb,yb-ya+zb);
+      c.fillStyle='#6b5b42'; c.font='11px system-ui,sans-serif'; c.textAlign='center'; c.textBaseline='bottom';
+      c.fillText('Zarge außen '+fmt(q.w+2*z.b)+' × '+fmt(q.y1-q.y0+z.b), (x0+x1)/2, ya-zb-3); c.textBaseline='middle'; }
     c.fillStyle=isW?'#cfe6f7':'#e3cfb8'; c.fillRect(x0,ya,x1-x0,yb-ya);
     const oi=q.o.photo && texImg(q.o.photo.id); if (oi?.complete && oi.naturalWidth) c.drawImage(oi,x0,ya,x1-x0,yb-ya);
     c.strokeStyle=on?'#0f7a5c':'#4a514e'; c.lineWidth=on?3:1.5; c.strokeRect(x0,ya,x1-x0,yb-ya);
@@ -2165,7 +2200,7 @@ function wvDraw(){
   c.font='600 12px system-ui,sans-serif'; c.textAlign='center'; c.textBaseline='middle'; c.fillStyle='#8a5a2b';
   angLbl.forEach(([t,x,y])=>{ c.fillText(t,x,y); });
   // Maßkette unten (Öffnungskanten und Knickpunkte) und Gesamtlänge
-  const xs=[...new Set([0,L,...ops.flatMap(q=>[q.u0,q.u1]),...pr.slice(1,-1).map(p=>p.u)].map(u=>+u.toFixed(4)))].sort((a,b)=>a-b);
+  const xs=[...new Set([0,L,...ops.flatMap(q=>{ const z=zarge(q.o); return z ? [q.u0-z.b,q.u0,q.u1,q.u1+z.b] : [q.u0,q.u1]; }),...pr.slice(1,-1).map(p=>p.u)].map(u=>+u.toFixed(4)))].sort((a,b)=>a-b);
   const dim=(y,us,big)=>{ c.strokeStyle='#4a514e'; c.lineWidth=1; c.beginPath(); c.moveTo(X(us[0]),y); c.lineTo(X(us[us.length-1]),y);
     us.forEach(u=>{ c.moveTo(X(u)-4,y+4); c.lineTo(X(u)+4,y-4); c.moveTo(X(u),y-6); c.lineTo(X(u),y+6); }); c.stroke();
     c.font=(big?'700 13px':'12px')+' system-ui,sans-serif'; c.textAlign='center'; c.fillStyle='#1d2321';
@@ -2251,11 +2286,12 @@ function wvPanel(focusFirst){
     h=`<b>${isW?'🪟 Fenster':'🚪 Tür'}</b>
       ${numField('Breite','ow',o.w)}${numField('Höhe','oh',o.h)}${isW?numField('Brüstungshöhe','sill',o.sill):''}${numField('Abstand von links (Ecke '+cL+')','ou',mir?L-q.u1:q.u0)}
       <p class="muted" style="margin:2px 0">Abstand rechts (Ecke ${cR}): ${fmt(mir?q.u0:L-q.u1)}</p>
+      ${zargeFields(o, el)}
       ${surfRow('Foto','o:'+o.id,o.photo,'',true)}
       <div class="row" style="margin-top:6px"><button class="b sm d" data-a="odel">Entfernen</button><button class="b sm" data-a="desel">Fertig</button></div>`;
   } else {
     wv.sel=null;
-    const gross=profArea(pr), oa=ops.reduce((a,q)=>a+(q.o.w||0)*(q.o.h||0),0), hs=pr.map(p=>p.h);
+    const gross=profArea(pr), oa=ops.reduce((a,q)=>a+opArea(q.o),0), hs=pr.map(p=>p.h);
     h=`<b>🧱 Wand ${i+1}</b> <span class="muted">· ${el.prof?.[i]?'eigene Wandform':'Form aus Raumdaten'}${el.vals[i]>0?'':' · Länge geschätzt'}</span>
       ${numField('Wandlänge','wl',el.vals[i])}
       <table><tr><td>Wandfläche brutto</td><td class="v">${fmt(gross,'area')}</td></tr>
@@ -2289,7 +2325,9 @@ function wvApply(inp){
     save(); wvDraw(); return;
   }
   const o=(el.openings||[]).find(o=>o.id===wv.sel?.id); if(!o) return;
+  if (k==='zarge'){ zargeToggle(o, el, inp.checked); save(); draw(); wvRender(); if (inp.checked) wvMark($('#wvPanel [data-k=zb]')); return; }
   if (k==='ow') o.w=num; else if (k==='oh') o.h=num; else if (k==='sill') o.sill=num;
+  else if (k==='zb' && o.zarge && num!=null) o.zarge.b=num; else if (k==='zt' && o.zarge && num!=null) o.zarge.t=num;
   else if (k==='ou' && num!=null){ const w=Math.min(o.w||0.9,L-0.1); o.t=Math.min(1,Math.max(0,(mir?L-num-w/2:num+w/2)/L)); }
   save(); wvDraw();
 }
