@@ -744,8 +744,8 @@ function nearestWall(p,R){
 }
 /* ---------- Türzarge: o.zarge = {b: Bekleidungsbreite (Spiegel), t: Zargentiefe = Wandstärke} ---------- */
 const zarge = o => o.type==='door' && o.zarge ? {b:o.zarge.b ?? 0.06, t:o.zarge.t ?? 0.12} : null;
-// Fläche, die von der Wand abgezogen wird: bei Türen mit Zarge das Außenmaß der Zarge
-const opArea = o => { const z=zarge(o); return z ? ((o.w||0)+2*z.b)*((o.h||0)+z.b) : (o.w||0)*(o.h||0); };
+// Fläche, die von der Wand abgezogen wird: immer nur der lichte Durchgang (hinter der Zarge wird ggf. mit tapeziert)
+const opArea = o => (o.w||0)*(o.h||0);
 function zargeFields(o, el){
   if (o.type!=='door') return '';
   const z=zarge(o);
