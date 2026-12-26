@@ -53,6 +53,9 @@
   .field input{flex:1;min-width:80px}
   .result{font-size:28px;font-weight:700;margin:10px 0}
   canvas{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff;touch-action:none;display:block}
+  .cvgrip{display:flex;gap:6px;margin-top:6px}
+  .cvgrip div{display:flex;align-items:center;justify-content:center;height:30px;border-radius:8px;background:var(--acc2);color:var(--acc);font-size:13px;touch-action:none;user-select:none;-webkit-user-select:none}
+  #cvGripH{flex:1;cursor:ns-resize} #cvGripWH{width:120px;cursor:nwse-resize}
   .toolbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
   .toolbar button.act{background:var(--ink);color:#fff}
   #skPanel{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fafbf9}
@@ -204,6 +207,11 @@
       <span class="muted" style="align-self:center">Zoomen: zwei Finger / Mausrad · Verschieben: leere Fläche ziehen (Auswählen)</span>
     </div>
     <canvas id="cv" width="1200" height="800"></canvas>
+    <div class="cvgrip">
+      <div id="cvGripH" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="Höhe der Zeichenfläche (Pfeiltasten)">↕ Höhe ziehen</div>
+      <div id="cvGripWH" title="Breite und Höhe ziehen">⤡ Größe</div>
+      <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
+    </div>
     <div class="row" style="margin-top:8px" id="skEdit">
       <span class="muted" id="skHint">Linie ziehen → wird ausgewählt → nächste Lasermessung wird zugewiesen.</span>
     </div>
@@ -618,7 +626,7 @@ function ensureSketch(){ const p=P(); if(!p.sketches.length){ p.sketches.push({i
 function renderSkSel(){
   ensureSketch();
   $('#skSel').innerHTML = P().sketches.map(s=>`<option value="${s.id}" ${s.id===SK().id?'selected':''}>${esc(s.name)}${s.bg?' 📷':''}</option>`).join('');
-  const s=SK(); cv.width=s.w; cv.height=s.h; skSelected=null; view={z:1,ox:0,oy:0}; updZoom(); updUndo(); updFsBtn(); renderPanel(); draw();
+  layoutCv(); skSelected=null; view=baseView(); updZoom(); updUndo(); updFsBtn(); renderPanel(); draw();
 }
 $('#skSel').onchange = e=>{ P().curSketch=e.target.value; save(); renderSkSel(); };
 $('#skNew').onclick = ()=>{ const p=P(); const s={id:uid(),name:'Skizze '+(p.sketches.length+1),bg:null,els:[],w:1200,h:800}; p.sketches.push(s); p.curSketch=s.id; save(); renderSkSel(); };
@@ -650,6 +658,58 @@ function setTool(t){
   draw();
 }
 $('#skPng').onclick = ()=>{ const sel=skSelected, v=view; skSelected=null; view=fitView(2); draw(); download(cv.toDataURL('image/png'), SK().name+'.png'); skSelected=sel; view=v; draw(); };
+
+/* ---------- Größe der Zeichenfläche (gilt nur für dieses Gerät, nicht im Backup) ---------- */
+let cvSize=null;   // {w: Breite des Inhalts, h: Höhe der Zeichenfläche} in Bildschirmpixeln; null = Standard
+try{ cvSize=JSON.parse(localStorage.getItem('messwerk-cv')||'null'); }catch(_){}
+if (!(cvSize?.h>0)) cvSize=null;
+const cvMaxH = ()=> Math.max(220, innerHeight-140);   // immer etwas Rand lassen, damit die Seite noch scrollbar ist
+const cvClampH = h=> Math.round(Math.max(180, Math.min(cvMaxH(), h)));
+const cvClampW = w=> Math.round(Math.max(600, Math.min(document.documentElement.clientWidth, w)));
+function applyMainW(){ document.querySelector('main').style.maxWidth = activeTab==='sketch' && cvSize?.w ? cvSize.w+'px' : ''; }
+function layoutCv(){   // Bildschirmgröße und Auflösung der Zeichenfläche setzen
+  const s=SK(); let W=s.w, H=s.h;
+  cv.style.height = cvSize ? cvClampH(cvSize.h)+'px' : '';
+  $('#cvReset').classList.toggle('hidden', !cvSize);
+  $('#cvGripWH').classList.toggle('hidden', document.documentElement.clientWidth<=980);   // schmaler: Breite ist schon voll genutzt
+  if (cvSize){ const r=cv.getBoundingClientRect(); if(r.width>0){ W=Math.max(s.w, Math.round(r.width)); H=Math.round(W*r.height/r.width); } }
+  if (cv.width!==W) cv.width=W; if (cv.height!==H) cv.height=H;
+}
+function baseView(){ const s=SK(), z=clampZ(Math.min(cv.width/s.w, cv.height/s.h)); return {z, ox:(cv.width-s.w*z)/2, oy:(cv.height-s.h*z)/2}; }
+// Beschriftung: auf breiten Zeichenflächen nicht weiter mitwachsen
+function lblScale(){ const w=cv.getBoundingClientRect().width||1; return Math.max(1, cv.width/900*Math.min(1, 932/w)); }
+function resizeCv(){   // Größe neu anwenden, Maßstab auf dem Bildschirm und linke obere Ecke bleiben
+  const k0=cv.width/(cv.getBoundingClientRect().width||1);
+  applyMainW(); layoutCv();
+  const k=cv.width/(cv.getBoundingClientRect().width||1)/k0;
+  view={z:clampZ(view.z*k), ox:view.ox*k, oy:view.oy*k}; updZoom(); draw();
+}
+function saveCvSize(){ try{ cvSize? localStorage.setItem('messwerk-cv', JSON.stringify(cvSize)) : localStorage.removeItem('messwerk-cv'); }catch(_){} }
+function gripDrag(grip, withW){
+  let d=null;
+  grip.addEventListener('pointerdown', e=>{
+    if (d || (e.pointerType==='mouse' && e.button)) return;
+    e.preventDefault(); try{ grip.setPointerCapture(e.pointerId); }catch(_){}
+    d={id:e.pointerId, x:e.clientX, y:e.clientY+scrollY, h:cv.getBoundingClientRect().height, w:document.querySelector('main').getBoundingClientRect().width};
+  });
+  grip.addEventListener('pointermove', e=>{
+    if (e.pointerId!==d?.id) return;
+    if (e.clientY>innerHeight-24) scrollBy(0,16);   // am unteren Rand mitscrollen
+    const dx=e.clientX-d.x, dy=e.clientY+scrollY-d.y; if(!d.on && Math.hypot(dx,dy)<4) return; d.on=true;
+    cvSize={...cvSize, h:cvClampH(d.h+dy)}; if(withW) cvSize.w=cvClampW(d.w+2*dx);   // Inhalt ist zentriert, daher doppelt
+    resizeCv();
+  });
+  const end=e=>{ if(e.pointerId!==d?.id) return; if(d.on) saveCvSize(); d=null; };
+  grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+}
+gripDrag($('#cvGripH'), false); gripDrag($('#cvGripWH'), true);
+$('#cvGripH').addEventListener('keydown', e=>{ const f={ArrowDown:40,ArrowUp:-40}[e.key]; if(!f) return; e.preventDefault(); cvSize={...cvSize, h:cvClampH(cv.getBoundingClientRect().height+f)}; resizeCv(); saveCvSize(); });
+$('#cvReset').onclick = ()=>{ cvSize=null; saveCvSize(); applyMainW(); layoutCv(); view=fitView(1); updZoom(); draw(); };
+let cvWinW=innerWidth;
+addEventListener('resize', ()=>{   // Fenster geändert/Gerät gedreht; Bildschirmtastatur ignorieren
+  if (activeTab!=='sketch') return; const same=innerWidth===cvWinW; cvWinW=innerWidth;
+  if (same && /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return; resizeCv();
+});
 
 /* ---------- Geometrie ---------- */
 let view={z:1,ox:0,oy:0};   // Zoom/Verschiebung: Bildschirm = Welt*z + o
@@ -815,8 +875,8 @@ cv.addEventListener('wheel', e=>{ e.preventDefault(); zoomAt(cvPt(e), Math.exp(-
 function clampZ(z){ return Math.max(0.3, Math.min(8, z)); }
 function zoomAt(c,f){ const z=clampZ(view.z*f), wx=(c.x-view.ox)/view.z, wy=(c.y-view.oy)/view.z; view.z=z; view.ox=c.x-wx*z; view.oy=c.y-wy*z; updZoom(); draw(); }
 function fitView(maxZ=4){
-  const s=SK(); if (s.bg) return {z:1,ox:0,oy:0};
-  const pts=s.els.flatMap(el=>el.pts||[]); if(!pts.length) return {z:1,ox:0,oy:0};
+  const s=SK(); if (s.bg) return baseView();
+  const pts=s.els.flatMap(el=>el.pts||[]); if(!pts.length) return baseView();
   const xs=pts.map(p=>p.x), ys=pts.map(p=>p.y), x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys), m=90;
   const z=clampZ(Math.min(maxZ, cv.width/(x1-x0+2*m), cv.height/(y1-y0+2*m)));
   return {z, ox:cv.width/2-(x0+x1)/2*z, oy:cv.height/2-(y0+y1)/2*z};
@@ -1371,7 +1431,7 @@ function draw(){
   ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=s.bg?'#e9ebe8':'#fff'; ctx.fillRect(0,0,cv.width,cv.height);
   ctx.setTransform(view.z,0,0,view.z,view.ox,view.oy);
   const finish=()=>{
-    const sc=Math.max(1, cv.width/900)/view.z;   // Beschriftungen bleiben beim Zoomen gleich groß
+    const sc=lblScale()/view.z;   // Beschriftungen bleiben beim Zoomen gleich groß
     if(!s.bg){
       const x0=Math.floor(-view.ox/view.z/40)*40, x1=(cv.width-view.ox)/view.z, y0=Math.floor(-view.oy/view.z/40)*40, y1=(cv.height-view.oy)/view.z;
       ctx.strokeStyle='#eef0ee'; ctx.lineWidth=1/view.z;
@@ -1385,7 +1445,7 @@ function draw(){
     });
     s.els.forEach(el=>{ if (el.type==='obj' && isCeil(el)) drawObj(el,sc,gf*(el.fs||1)); });   // Leuchten zuoberst (hängen über Möbeln)
     if (!s.bg && s.ppm){   // Maßstabsleiste unten links (Bildschirmkoordinaten)
-      ctx.save(); ctx.setTransform(1,0,0,1,0,0); const s0=Math.max(1,cv.width/900), pxm=s.ppm*view.z;
+      ctx.save(); ctx.setTransform(1,0,0,1,0,0); const s0=lblScale(), pxm=s.ppm*view.z;
       const nice=[0.1,0.2,0.5,1,2,5,10,20,50].find(v=>v*pxm>=70*s0)||50, L=nice*pxm, x=18*s0, y=cv.height-18*s0;
       ctx.strokeStyle='#1d2321'; ctx.lineWidth=3*s0; ctx.beginPath(); ctx.moveTo(x,y-7*s0); ctx.lineTo(x,y); ctx.lineTo(x+L,y); ctx.lineTo(x+L,y-7*s0); ctx.stroke();
       ctx.fillStyle='#1d2321'; ctx.font=`600 ${13*s0}px system-ui,sans-serif`; ctx.textAlign='left'; ctx.textBaseline='bottom';
@@ -2324,6 +2384,7 @@ function showTab(t){
   activeTab=t;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('act', b.dataset.tab===t));
   document.querySelectorAll('main > section').forEach(s=>s.classList.toggle('hidden', s.id!=='tab-'+t));
+  applyMainW();
   if(t==='calc') renderCalc(); if(t==='sketch') renderSkSel(); if(t==='projects') renderProjects();
   renderRecent();
 }
