@@ -250,7 +250,7 @@
     <button class="b sm" id="v3rot">⏸ Drehung</button><button class="b sm" id="v3ceil">☐ Decke</button><button class="b sm" id="v3tex">🎨 Oberflächen</button><button class="b sm" id="v3in" title="Blick aus dem Raum">🚶 Innen</button><button class="b sm" id="v3walk" title="Durch die Räume gehen">🧭 Rundgang</button><button class="b sm" id="v3night" title="Abendlicht mit eingeschalteten Leuchten">🌙 Abend</button><button class="b sm" id="v3fit" title="Von außen, alles zeigen">⤢</button><button class="b sm p" id="v3close">Schließen</button></div>
   <div id="v3host"><button class="b ovx" id="v3x" title="3D-Ansicht schließen">✕</button><div id="v3texPanel" class="hidden"></div>
     <div id="walkUI" class="hidden"><div id="walkRooms"></div><div id="joy"><div id="joyK"></div></div></div></div>
-  <input type="file" accept="image/*" id="texFile" hidden><input type="file" accept="image/*" id="woodFile" hidden>
+  <input type="file" accept="image/*" id="texFile" hidden><input type="file" accept="image/*" id="woodFile" hidden><input type="file" accept=".glb,model/gltf-binary,application/octet-stream" id="glbFile" hidden>
   <p class="v3hint">Ein Finger ziehen = drehen · zwei Finger = zoomen/verschieben · Maus: links drehen, Rad zoomen, rechts verschieben</p>
 </div>
 <div id="wv" class="hidden">
@@ -1010,8 +1010,11 @@ function renderPanel(focusFirst){
       <datalist id="objNames">${['Schrank','Bett','Sofa','Tisch','Kommode','Regal','Küchenzeile','Heizkörper','Badewanne','Dusche','WC','Waschbecken','Kamin','Treppe','Säule'].map(n=>`<option value="${n}">`).join('')}</datalist>
       <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>!t.furn).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
       <details class="dock"><summary>🛋️ Möbel mit 3D-Modell</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.furn).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
-      ${isCeil(s.el)?'':`<label class="pf"><span>3D-Form</span><select data-k="model"><option value="">automatisch (${furnOf({...s.el,model:''})?FURN_NAMES[furnOf({...s.el,model:''})]:'Kasten'})</option><option value="box" ${s.el.model==='box'?'selected':''}>Kasten (mit Fotos je Seite)</option>${Object.entries(FURN_NAMES).map(([k,n])=>`<option value="${k}" ${s.el.model===k?'selected':''}>${n}</option>`).join('')}</select></label>
-        ${furnOf(s.el)?`<label class="pf"><span>Farbe (Stoff/Holz)</span><input type="color" data-k="ocol" value="${s.el.color||'#8a7a6a'}" style="height:34px"></label>`:''}`}
+      ${isCeil(s.el)?'':`<label class="pf"><span>3D-Form</span><select data-k="model"><option value="">automatisch (${furnOf({...s.el,model:''})?FURN_NAMES[furnOf({...s.el,model:''})]:'Kasten'})</option><option value="box" ${s.el.model==='box'?'selected':''}>Kasten (mit Fotos je Seite)</option>${s.el.glb?`<option value="glb" ${s.el.model==='glb'?'selected':''}>🧊 3D-Datei</option>`:''}${Object.entries(FURN_NAMES).map(([k,n])=>`<option value="${k}" ${s.el.model===k?'selected':''}>${n}</option>`).join('')}</select></label>
+        <div class="surf"><b>🧊 3D-Datei</b>${s.el.glb?`<span class="muted">${esc(s.el.glb.name||'Modell')}</span>`:''}<button class="b sm" data-a="glbPick">📂 ${s.el.glb?'Andere Datei':'GLB-Datei wählen'}</button>
+          ${s.el.glb?'<button class="b sm" data-a="glbRot">↻ Modell 90° drehen</button><button class="b sm" data-a="glbSize">📏 Originalmaße</button><button class="b sm d" data-a="glbDel">✕</button>':''}
+          <span class="muted" style="flex-basis:100%">${s.el.glb?'Das Modell wird auf Breite × Tiefe × Höhe dieses Objekts gebracht. Schaut die Vorderseite in die falsche Richtung: „Modell 90° drehen“.':'Gescanntes oder heruntergeladenes 3D-Modell (.glb), z. B. aus einer Scan-App wie Polycam oder KIRI Engine.'}</span></div>
+        ${furnOf(s.el) && furnOf(s.el)!=='glb'?`<label class="pf"><span>Farbe (Stoff/Holz)</span><input type="color" data-k="ocol" value="${s.el.color||'#8a7a6a'}" style="height:34px"></label>`:''}`}
       ${isCeil(s.el) ? `<div class="row" style="margin:4px 0"><span class="muted">Form:</span><button class="b sm${s.el.lshape!=='rect'?' p':''}" data-a="lshape" data-v="round">⚪ rund</button><button class="b sm${s.el.lshape==='rect'?' p':''}" data-a="lshape" data-v="rect">▭ rechteckig</button></div>`
           +(s.el.lshape==='rect' ? numField('Länge','objw',s.el.w)+numField('Breite','objd',s.el.d)
               +`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>`
@@ -1137,6 +1140,10 @@ $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
+  if (a==='glbPick'){ glbTarget=s.el.id; $('#glbFile').click(); return; }
+  if (a==='glbRot'){ pushHist(); s.el.glbRot=((s.el.glbRot||0)+90)%360; [s.el.w,s.el.d]=[s.el.d,s.el.w]; save(); renderPanel(); draw(); if (v3?.run) build3D(); return; }
+  if (a==='glbSize'){ glbSize(s.el.glb.id, s.el.glbRot).then(sz=>{ if(!sz) return; pushHist(); Object.assign(s.el,sz); save(); renderPanel(); draw(); toast('Maße aus dem Modell übernommen'); }); return; }
+  if (a==='glbDel'){ pushHist(); const id=s.el.glb?.id; delete s.el.glb; delete s.el.glbRot; if (s.el.model==='glb') delete s.el.model; save(); renderPanel(); draw(); glbGC(id); return; }
   if (a==='lshape'){ pushHist(); if (e.target.dataset.v==='rect'){ s.el.lshape='rect'; if (Math.abs((s.el.w||0)-(s.el.d||0))<1e-6){ s.el.w=r2((s.el.w||0.3)*2); } } else { delete s.el.lshape; s.el.d=s.el.w; s.el.rot=0; } save(); renderPanel(); draw(); return; }
   if (a==='tpl'){ const t=OBJ_TPL[e.target.dataset.t]; pushHist(); Object.assign(s.el,{name:t.name,w:t.w,d:t.d,h:t.h});
     if (t.furn){ delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=0; s.el.model=t.furn; if (t.wall) objToWall(s.el,true); save(); renderPanel(); draw(); return; }
@@ -2216,6 +2223,12 @@ function build3D(){
       omat=fts.map((t,k)=>{ if(!t) return k===2?topC:side; const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=t.src; tx.colorSpace=THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({map:tx, roughness:.7}); });
     }
     const fm=furnOf(el);
+    if (fm==='glb' && el.glb){ const pos=new THREE.Vector3(c.x, el.z||0, c.z), ry=-(el.rot||0)*Math.PI/180;
+      if (glbCache[el.glb.id]){ const grp=glbFitted(el, glbCache[el.glb.id], w, d, h); grp.position.copy(pos); grp.rotation.y=ry; g.add(grp); }
+      else { const ph=new THREE.Mesh(new THREE.BoxGeometry(w,h,d).translate(0,h/2,0), new THREE.MeshStandardMaterial({color:0x9aa7b0, transparent:true, opacity:.35})); ph.position.copy(pos); ph.rotation.y=ry; g.add(ph);
+        glbScene(el.glb.id).then(()=>{ if (v3?.run) build3D(); }).catch(()=>{}); }
+      return; }
+    if (fm==='glb') return;
     if (fm){ const grp=furnModel(THREE, fm, w, d, h, el.color || (fts[4]?.avg) || null); grp.position.set(c.x, el.z||0, c.z); grp.rotation.y=-(el.rot||0)*Math.PI/180; g.add(grp); return; }
     const om=new THREE.Mesh(bg,omat);
     om.position.set(c.x,0,c.z); om.rotation.y=-(el.rot||0)*Math.PI/180; g.add(om);
@@ -2225,6 +2238,41 @@ function build3D(){
   const grid=new THREE.GridHelper(Math.ceil(Math.max(size.x,size.z)+4), Math.ceil(Math.max(size.x,size.z)+4), 0xb9c2bd, 0xd5dcd8); grid.position.y=-0.002; g.add(grid);
   scene.add(g);
 }
+/* ---------- 3D-Dateien (GLB): gespeichert in IndexedDB (zu groß für den normalen Speicher) ---------- */
+let glbTarget=null, glbT=null; const glbCache={}, glbPending={};
+function glbDB(){ return new Promise((res,rej)=>{ const r=indexedDB.open('messwerk-models',1); r.onupgradeneeded=()=>r.result.createObjectStore('m'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function glbPut(id,val){ const db=await glbDB(); return new Promise((res,rej)=>{ const t=db.transaction('m','readwrite'); t.objectStore('m').put(val,id); t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); }); }
+async function glbGet(id){ const db=await glbDB(); return new Promise((res,rej)=>{ const r=db.transaction('m').objectStore('m').get(id); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function glbDelDB(id){ const db=await glbDB(); return new Promise(res=>{ const t=db.transaction('m','readwrite'); t.objectStore('m').delete(id); t.oncomplete=()=>res(); }); }
+const glbUsed = () => new Set(S.projects.flatMap(p=>(p.sketches||[]).flatMap(k=>k.els.filter(e=>e.glb).map(e=>e.glb.id))));
+function glbGC(id){ if (id && !glbUsed().has(id) && !Object.values(hist).some(h=>h.join('').includes(id))) glbDelDB(id).catch(()=>{}); }
+async function glbLib(){ glbT ||= await import('three'); const {GLTFLoader}=await import('./vendor/GLTFLoader.js'); return GLTFLoader; }
+async function glbParse(buf){ const L=await glbLib(); return new Promise((res,rej)=>new L().parse(buf,'',g=>res(g.scene),e=>rej(e))); }
+async function glbScene(id){   // geladenes Modell (zwischengespeichert)
+  if (glbCache[id]) return glbCache[id]; if (glbPending[id]) return glbPending[id];
+  return glbPending[id]=(async()=>{ const v=await glbGet(id); if(!v) throw new Error('Modell nicht gefunden'); const sc=await glbParse(v.buf); glbCache[id]=sc; return sc; })();
+}
+function glbBox(sc, rot){ const T=glbT, o=new T.Group(), c=sc.clone(true); c.rotation.y=(rot||0)*Math.PI/180; o.add(c); o.updateMatrixWorld(true); return {o, c, box:new T.Box3().setFromObject(o)}; }
+async function glbSize(id, rot){ try{ const sc=await glbScene(id), {box}=glbBox(sc,rot), z=box.getSize(new glbT.Vector3());
+    if (!(z.x>0.02&&z.y>0.02&&z.z>0.02) || Math.max(z.x,z.y,z.z)>20){ toast('Das Modell hat keine brauchbaren Maße – bitte Breite/Tiefe/Höhe selbst eintragen'); return null; }
+    const r=v=>Math.round(v*100)/100; return {w:r(z.x), d:r(z.z), h:r(z.y)}; } catch(e){ toast('⚠️ '+(e.message||e)); return null; } }
+function glbFitted(el, sc, w, d, h){   // Modell auf w×d×h bringen, auf den Boden stellen, mittig
+  const {o, c, box}=glbBox(sc, el.glbRot), z=box.getSize(new glbT.Vector3()), m=box.getCenter(new glbT.Vector3());
+  const k=new glbT.Vector3(w/(z.x||1), h/(z.y||1), d/(z.z||1)); o.scale.copy(k); o.position.set(-m.x*k.x, -box.min.y*k.y, -m.z*k.z);
+  const wrap=new glbT.Group(); wrap.add(o); return wrap;
+}
+$('#glbFile').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value=''; if(!f||!glbTarget) return;
+  const el=SK().els.find(x=>x.id===glbTarget); if(!el) return;
+  if (!/\.glb$/i.test(f.name)) toast('Hinweis: Nur .glb-Dateien (alles in einer Datei) werden unterstützt');
+  try{ toast('Modell wird geladen …'); const buf=await f.arrayBuffer(); await glbParse(buf);   // prüfen, ob lesbar
+    const id=uid(); await glbPut(id,{name:f.name, buf}); const old=el.glb?.id;
+    pushHist(); el.glb={id, name:f.name.replace(/\.glb$/i,'')}; el.model='glb'; delete el.glbRot; delete el.surf;
+    const sz=await glbSize(id,0); if (sz) Object.assign(el,sz);
+    save(); renderPanel(); draw(); glbGC(old); toast(sz?`Modell übernommen (${fmt(sz.w)} × ${fmt(sz.d)} × ${fmt(sz.h)})`:'Modell übernommen');
+    if (v3?.run) build3D();
+  } catch(err){ toast('⚠️ Modell nicht lesbar'+(String(err?.message||'').includes('DRACO')?' (komprimiert – bitte ohne Draco-Kompression exportieren)':'')); }
+};
 /* ---------- Möbel als 3D-Modelle aus Grundkörpern (Maße = Breite w, Tiefe d, Höhe h; Vorderseite +z, Boden y=0) ---------- */
 function furnModel(T, kind, w, d, h, color){
   const G=new T.Group(), C=v=>new T.Color(v);
@@ -2746,8 +2794,13 @@ updAppCard();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(e=>log('Offline-Modus: '+e.message));
 navigator.storage?.persist?.().catch(()=>{});   // Daten nicht automatisch vom Browser löschen lassen
 
-$('#bkExp').onclick = ()=> download(JSON.stringify(S), 'messwerk-backup-'+new Date().toISOString().slice(0,10)+'.json', 'application/json');
-$('#bkImp').onchange = e=>{ const f=e.target.files[0]; if(!f) return; f.text().then(t=>{ try{ const d=JSON.parse(t); if(!d.projects) throw 0; if(confirm('Aktuelle Daten durch Backup ersetzen?')){ S=d; imgCache={}; save(); refreshAll(); toast('Backup geladen'); } }catch(_){ toast('Ungültige Datei'); } }); e.target.value=''; };
+$('#bkExp').onclick = async ()=>{   // 3D-Dateien kommen mit ins Backup
+  const out={...S}, ids=[...glbUsed()];
+  if (ids.length){ out.glbModels={}; for (const id of ids){ try{ const v=await glbGet(id); if(!v) continue; const u=new Uint8Array(v.buf); let b=''; for(let i=0;i<u.length;i+=0x8000) b+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); out.glbModels[id]={name:v.name, b64:btoa(b)}; }catch(_){} } }
+  download(JSON.stringify(out), 'messwerk-backup-'+new Date().toISOString().slice(0,10)+'.json', 'application/json'); };
+$('#bkImp').onchange = e=>{ const f=e.target.files[0]; if(!f) return; f.text().then(t=>{ try{ const d=JSON.parse(t); if(!d.projects) throw 0; if(confirm('Aktuelle Daten durch Backup ersetzen?')){ const gm=d.glbModels; delete d.glbModels;
+      if (gm) Object.entries(gm).forEach(([id,v])=>{ const bin=atob(v.b64), u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); glbPut(id,{name:v.name, buf:u.buffer}).catch(()=>{}); });
+      S=d; imgCache={}; save(); refreshAll(); toast('Backup geladen'); } }catch(_){ toast('Ungültige Datei'); } }); e.target.value=''; };
 
 /* ================= Navigation ================= */
 let activeTab='measure';
