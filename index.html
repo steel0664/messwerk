@@ -1009,12 +1009,18 @@ function renderPanel(focusFirst){
       <label class="pf"><span>Name</span><input data-k="label" list="objNames" value="${esc(s.el.name||'')}"></label>
       <datalist id="objNames">${['Schrank','Bett','Sofa','Tisch','Kommode','Regal','Küchenzeile','Heizkörper','Badewanne','Dusche','WC','Waschbecken','Kamin','Treppe','Säule'].map(n=>`<option value="${n}">`).join('')}</datalist>
       <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
-      ${isCeil(s.el) ? numField('Durchmesser','objw',s.el.w)+numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
+      ${isCeil(s.el) ? `<div class="row" style="margin:4px 0"><span class="muted">Form:</span><button class="b sm${s.el.lshape!=='rect'?' p':''}" data-a="lshape" data-v="round">⚪ rund</button><button class="b sm${s.el.lshape==='rect'?' p':''}" data-a="lshape" data-v="rect">▭ rechteckig</button></div>`
+          +(s.el.lshape==='rect' ? numField('Länge','objw',s.el.w)+numField('Breite','objd',s.el.d)
+              +`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>`
+            : numField('Durchmesser','objw',s.el.w))
+          +numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
           +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`
         : numField('Breite','objw',s.el.w)+numField('Tiefe','objd',s.el.d)+numField('Höhe','objh',s.el.h)+numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)
           +'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button></div>'}
       ${isCeil(s.el)?'':`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
-      ${surfRow('Foto','front',s.el.surf?.front,'Vorderseite des Möbels fotografieren und im Ausschnitt die 4 Ecken auf die Möbelecken setzen – erscheint in der 3D-Ansicht. Die Seiten bekommen die Farbe aus dem Foto.',true)}`}`;
+      ${surfRow('Vorne','front',s.el.surf?.front,'Jede Seite des Möbels fotografieren und im Ausschnitt die 4 Ecken auf die Ecken dieser Seite setzen – erscheint in der 3D-Ansicht. Seiten ohne Foto bekommen die Farbe aus dem Vorderseiten-Foto.',true)}
+      <details class="dock"${['back','left','right','top'].some(k=>s.el.surf?.[k])?' open':''}><summary>📷 Weitere Seiten (hinten, links, rechts, oben)</summary>
+        ${surfRow('Links','left',s.el.surf?.left,'',true)}${surfRow('Rechts','right',s.el.surf?.right,'',true)}${surfRow('Hinten','back',s.el.surf?.back,'',true)}${surfRow('Oben','top',s.el.surf?.top,'Links/rechts so, wie du vor der Vorderseite stehst. Oben: von oben fotografieren, die Vorderkante unten im Bild.',true)}</details>`}`;
   else if (s.type==='text') h=`<b>🔤 Notiz</b><label class="pf"><span>Text</span><input data-k="label" value="${esc(s.el.label)}"></label>`;
   else if (s.type==='line') h=`<b>📐 Maßlinie</b>${numField('Länge','value',s.el.value)}<label class="pf"><span>Bezeichnung</span><input data-k="label" value="${esc(s.el.label||'')}"></label>`;
   else if (s.type==='seg'){
@@ -1072,7 +1078,7 @@ function applyPanel(inp){
   const v=parseFloat(String(inp.value).replace(',','.')), num = isNaN(v)?null:toM(v);
   switch(k){
     case 'label': if (s.type==='obj') s.el.name=inp.value; else s.el.label=inp.value; break;
-    case 'objw': s.el.w=num; if (isCeil(s.el)) s.el.d=num; break;
+    case 'objw': s.el.w=num; if (isCeil(s.el) && s.el.lshape!=='rect') s.el.d=num; break;
     case 'hang': s.el.hang=num||0; break;
     case 'objd': s.el.d=num; break;
     case 'objh': s.el.h=num; break;
@@ -1126,6 +1132,7 @@ $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
+  if (a==='lshape'){ pushHist(); if (e.target.dataset.v==='rect'){ s.el.lshape='rect'; if (Math.abs((s.el.w||0)-(s.el.d||0))<1e-6){ s.el.w=r2((s.el.w||0.3)*2); } } else { delete s.el.lshape; s.el.d=s.el.w; s.el.rot=0; } save(); renderPanel(); draw(); return; }
   if (a==='tpl'){ const t=OBJ_TPL[e.target.dataset.t]; pushHist(); Object.assign(s.el,{name:t.name,w:t.w,d:t.d,h:t.h});
     if (t.ceil){ Object.assign(s.el,{mount:'ceil', lamp:t.lamp, hang:t.hang, rot:0}); delete s.el.z; }
     else { delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=t.z; objToWall(s.el,true); }
@@ -1263,7 +1270,7 @@ function importRoom(key){
   const sx=Math.min(...R.pts.map(q=>q.x)), sy=Math.min(...R.pts.map(q=>q.y)), T=q=>({x:x0+(q.x-sx)*f, y:y0+(q.y-sy)*f});
   el.pts=R.pts.map(T); sk.els.push(el);
   const ids=[el.surf?.floor,el.surf?.wall,el.surf?.ceil,...Object.values(el.surf?.walls||{}),...(el.openings||[]).map(o=>o.photo),...(el.decos||[]).map(d=>d.photo)];
-  src.els.filter(o=>o.type==='obj'&&inPoly(o.pts[0],R.pts)).forEach(o=>{ const c=JSON.parse(JSON.stringify(o)); c.id=uid(); c.pts=o.pts.map(T); sk.els.push(c); ids.push(o.surf?.front); });
+  src.els.filter(o=>o.type==='obj'&&inPoly(o.pts[0],R.pts)).forEach(o=>{ const c=JSON.parse(JSON.stringify(o)); c.id=uid(); c.pts=o.pts.map(T); sk.els.push(c); ['front','back','left','right','top'].forEach(k=>ids.push(o.surf?.[k])); });
   ids.filter(Boolean).forEach(sf=>{ if(src.tex?.[sf.id]) (sk.tex ||= {})[sf.id]=src.tex[sf.id]; });
   sk.ppm ||= ppmT;
   const prev=skSelected?.el; skSelected={type:'room',el}; dockUI={el:el.id, i:0, to:prev&&prev!==el?prev.id:null, j:0, gap:0.12, off:0, open:true};
@@ -1533,8 +1540,13 @@ function objCorners(el){
 }
 function drawObj(el,sc,tf=1){
   if (isCeil(el)){   // Leuchte: Kreis mit Kreuz (Plansymbol), gestrichelt = an der Decke
-    const ppm=objPPM(el), c=el.pts[0], r=Math.max(6*sc,(el.w||0.3)*ppm/2), sel=skSelected?.el===el, col=sel?'#e67e22':'#c49a12';
+    const ppm=objPPM(el), c=el.pts[0], sel=skSelected?.el===el, col=sel?'#e67e22':'#c49a12';
     ctx.save(); ctx.fillStyle=sel?'rgba(230,126,34,.18)':'rgba(240,200,60,.25)'; ctx.strokeStyle=col; ctx.lineWidth=2*sc; ctx.setLineDash([5*sc,3*sc]);
+    if (el.lshape==='rect'){   // rechteckige Leuchte: Rechteck mit Kreuz über die Ecken
+      const q=objCorners(el); ctx.beginPath(); q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(q[0].x,q[0].y); ctx.lineTo(q[2].x,q[2].y); ctx.moveTo(q[1].x,q[1].y); ctx.lineTo(q[3].x,q[3].y); ctx.stroke(); ctx.restore();
+      const ext=Math.max(...q.map(p=>p.y))-c.y; label(c.x, c.y+ext+10*sc*tf, el.name||'Leuchte', col, sc*0.7*tf); return; }
+    const r=Math.max(6*sc,(el.w||0.3)*ppm/2);
     ctx.beginPath(); ctx.arc(c.x,c.y,r,0,7); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
     const k=r*0.7; ctx.beginPath(); ctx.moveTo(c.x-k,c.y-k); ctx.lineTo(c.x+k,c.y+k); ctx.moveTo(c.x+k,c.y-k); ctx.lineTo(c.x-k,c.y+k); ctx.stroke(); ctx.restore();
     label(c.x, c.y+r+10*sc*tf, el.name||'Leuchte', col, sc*0.7*tf); return; }
@@ -1730,12 +1742,15 @@ $('#texFile').onchange = async e=>{
   try{ const img=await fileImage(f), old=texGet(el,pick.key), op=pick.key.startsWith('o:') ? (el.openings||[]).find(o=>o.id===pick.key.slice(2)) : null, dc=pick.key.startsWith('d:') ? (el.decos||[]).find(d=>d.id===pick.key.slice(2)) : null, isFront=pick.key==='front'||!!op||!!dc;
     const fo = op ? {front:true, aspect: op.w>0&&op.h>0 ? op.h/op.w : null, hint:`Setze die 4 Ecken genau auf die Ecken ${op.type==='door'?'des Türblatts':'des Fensters (mit Rahmen)'} – oben links, oben rechts, unten rechts, unten links. Schräg fotografiert ist kein Problem.`}
              : dc ? {front:true, aspect: dc.h/dc.w, hint:'Setze die 4 Ecken genau auf die Ecken der Dekorfliese (jeweils auf die Fugenmitte). Mit der Lupe beim Ziehen geht es ganz genau.'}
-             : isFront ? {front:true, aspect: el.w>0&&el.h>0 ? el.h/el.w : null} : {};
+             : isFront ? {front:true, aspect: el.w>0&&el.h>0 ? el.h/el.w : null}
+             : el.type==='obj' && ['back','left','right','top'].includes(pick.key) ? {front:true, aspect: pick.key==='back' ? (el.h/el.w||null) : pick.key==='top' ? (el.d/el.w||null) : (el.h/el.d||null),
+                 hint:'Setze die 4 Ecken genau auf die Ecken dieser Seite des Möbels – oben links, oben rechts, unten rechts, unten links.'} : {};
     const r=await cropOpen(img, old, fo);
     if (!r){ if (dc && !dc.photo){ el.decos=el.decos.filter(x=>x!==dc); wv.sel=null; save(); wvRender(); } return; }
     const id=uid(); (SK().tex ||= {})[id]=r.t;
     pushHist(); const sf={id, size:r.size || old?.size || 1}; if (r.mode==='stretch') sf.mode='stretch';
-    if (isFront){ delete sf.size; delete sf.mode; if (!op && el.w>0 && !(el.h>0)) el.h=Math.round(el.w*r.t.h/r.t.w*100)/100; }
+    if (isFront || (el.type==='obj' && ['back','left','right','top'].includes(pick.key))){ delete sf.size; delete sf.mode; }
+    if (isFront){ if (!op && el.w>0 && !(el.h>0)) el.h=Math.round(el.w*r.t.h/r.t.w*100)/100; }
     texSet(el, pick.key, sf); texGC(); texPick=pick;
     if (texPick.key==='ceil' && v3 && !v3.ceil){ v3.ceil=true; upd3DButtons(); }
     texChanged(); toast('Bild übernommen'); }
@@ -2141,7 +2156,15 @@ function build3D(){
     const glow=new THREE.MeshStandardMaterial({color:0xfff6e0, emissive:0xffd98a, emissiveIntensity:v3.night?1.6:0.5, roughness:.4, side:D});
     const shade=new THREE.MeshStandardMaterial({color:0xf2efe8, roughness:.6, side:D});
     const lg = new THREE.Group(); lg.position.set(c.x,0,c.z);
-    if (el.lamp==='pendel'){
+    const rect=el.lshape==='rect', lw=Math.max(0.03,el.w||0.6), ld=Math.max(0.03,el.d||0.2);
+    if (rect){ lg.rotation.y=-(el.rot||0)*Math.PI/180;
+      if (el.lamp==='pendel'){   // rechteckige Pendelleuchte: Schirm + Leuchtfläche unten, zwei Seile
+        const sg=new THREE.BoxGeometry(lw,h,ld); sg.translate(0,y0+h/2,0); lg.add(new THREE.Mesh(sg,shade));
+        const pg=new THREE.PlaneGeometry(lw*0.94,ld*0.9); pg.rotateX(Math.PI/2); pg.translate(0,y0-0.002,0); lg.add(new THREE.Mesh(pg,glow));
+        [-1,1].forEach(k=>{ const cord=new THREE.CylinderGeometry(0.003,0.003,Math.max(0.01,top-y0-h),6); cord.translate(k*lw*0.35,(top+y0+h)/2,0); lg.add(new THREE.Mesh(cord,new THREE.MeshBasicMaterial({color:0x333333})));
+          const cp=new THREE.CylinderGeometry(0.03,0.03,0.015,12); cp.translate(k*lw*0.35,top-0.008,0); lg.add(new THREE.Mesh(cp,shade)); });
+      } else { const bg2=new THREE.BoxGeometry(lw,h,ld); bg2.translate(0,y0+h/2,0); lg.add(new THREE.Mesh(bg2,[shade,shade,shade,glow,shade,shade])); }
+    } else if (el.lamp==='pendel'){
       const cg=new THREE.CylinderGeometry(r*0.35,r,h,32,1,true); cg.translate(0,y0+h/2,0); lg.add(new THREE.Mesh(cg,shade));
       const bulb=new THREE.SphereGeometry(Math.min(0.05,r*0.3),16,12); bulb.translate(0,y0+h*0.3,0); lg.add(new THREE.Mesh(bulb,glow));
       const cord=new THREE.CylinderGeometry(0.004,0.004,Math.max(0.01,top-y0-h),6); cord.translate(0,(top+y0+h)/2,0); lg.add(new THREE.Mesh(cord,new THREE.MeshBasicMaterial({color:0x333333})));
@@ -2156,12 +2179,12 @@ function build3D(){
     const ppm0=objPPM(el), mm=1/ppm0*(ppm0/ppm);   // Objektmaße in Metern, Position im gemeinsamen Maßstab
     const w=el.w||0.5, d=el.d||0.5, h=el.h||0.8, c=P(el.pts[0]);
     const bg=new THREE.BoxGeometry(w,h,d); bg.translate(0,h/2+(el.z||0),0);
-    const ft=el.surf?.front && SK().tex?.[el.surf.front.id];
+    // Fotos je Seite: Reihenfolge der Box-Flächen +x (rechts), -x (links), +y (oben), -y (unten), +z (vorne), -z (hinten)
+    const faceKeys=['right','left','top',null,'front','back'], fts=faceKeys.map(k=>k&&el.surf?.[k] && SK().tex?.[el.surf[k].id]);
     let omat=new THREE.MeshStandardMaterial({color:palette[i%palette.length], roughness:.7});
-    if (ft){   // Foto auf die Vorderseite (+z), übrige Seiten in der Durchschnittsfarbe des Fotos
-      const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=ft.src; tx.colorSpace=THREE.SRGBColorSpace;
-      const side=new THREE.MeshStandardMaterial({color:new THREE.Color(ft.avg||'#999999'), roughness:.75}), top=side.clone(); top.color.offsetHSL(0,0,0.06);
-      omat=[side,side,top,side,new THREE.MeshStandardMaterial({map:tx, roughness:.7}),side];
+    if (fts.some(Boolean)){
+      const avg=(fts[4]||fts.find(Boolean)).avg||'#999999', side=new THREE.MeshStandardMaterial({color:new THREE.Color(avg), roughness:.75}), topC=side.clone(); topC.color.offsetHSL(0,0,0.06);
+      omat=fts.map((t,k)=>{ if(!t) return k===2?topC:side; const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=t.src; tx.colorSpace=THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({map:tx, roughness:.7}); });
     }
     const om=new THREE.Mesh(bg,omat);
     om.position.set(c.x,0,c.z); om.rotation.y=-(el.rot||0)*Math.PI/180; g.add(om);
