@@ -1008,7 +1008,10 @@ function renderPanel(focusFirst){
   if (s.type==='obj') h=`<b>📦 Objekt</b>
       <label class="pf"><span>Name</span><input data-k="label" list="objNames" value="${esc(s.el.name||'')}"></label>
       <datalist id="objNames">${['Schrank','Bett','Sofa','Tisch','Kommode','Regal','Küchenzeile','Heizkörper','Badewanne','Dusche','WC','Waschbecken','Kamin','Treppe','Säule'].map(n=>`<option value="${n}">`).join('')}</datalist>
-      <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
+      <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>!t.furn).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
+      <details class="dock"><summary>🛋️ Möbel mit 3D-Modell</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.furn).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
+      ${isCeil(s.el)?'':`<label class="pf"><span>3D-Form</span><select data-k="model"><option value="">automatisch (${furnOf({...s.el,model:''})?FURN_NAMES[furnOf({...s.el,model:''})]:'Kasten'})</option><option value="box" ${s.el.model==='box'?'selected':''}>Kasten (mit Fotos je Seite)</option>${Object.entries(FURN_NAMES).map(([k,n])=>`<option value="${k}" ${s.el.model===k?'selected':''}>${n}</option>`).join('')}</select></label>
+        ${furnOf(s.el)?`<label class="pf"><span>Farbe (Stoff/Holz)</span><input type="color" data-k="ocol" value="${s.el.color||'#8a7a6a'}" style="height:34px"></label>`:''}`}
       ${isCeil(s.el) ? `<div class="row" style="margin:4px 0"><span class="muted">Form:</span><button class="b sm${s.el.lshape!=='rect'?' p':''}" data-a="lshape" data-v="round">⚪ rund</button><button class="b sm${s.el.lshape==='rect'?' p':''}" data-a="lshape" data-v="rect">▭ rechteckig</button></div>`
           +(s.el.lshape==='rect' ? numField('Länge','objw',s.el.w)+numField('Breite','objd',s.el.d)
               +`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>`
@@ -1083,6 +1086,8 @@ function applyPanel(inp){
     case 'objd': s.el.d=num; break;
     case 'objh': s.el.h=num; break;
     case 'objz': s.el.z=num||0; break;
+    case 'model': if (inp.value) s.el.model=inp.value; else delete s.el.model; save(); renderPanel(); draw(); return;
+    case 'ocol': s.el.color=inp.value; break;
     case 'value': s.el.value=num; break;
     case 'seg': s.el.vals[s.i]=num; break;
     case 'knee': s.el.slopes[s.i].k=num; break;
@@ -1134,6 +1139,8 @@ $('#skPanel').addEventListener('click', e=>{
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
   if (a==='lshape'){ pushHist(); if (e.target.dataset.v==='rect'){ s.el.lshape='rect'; if (Math.abs((s.el.w||0)-(s.el.d||0))<1e-6){ s.el.w=r2((s.el.w||0.3)*2); } } else { delete s.el.lshape; s.el.d=s.el.w; s.el.rot=0; } save(); renderPanel(); draw(); return; }
   if (a==='tpl'){ const t=OBJ_TPL[e.target.dataset.t]; pushHist(); Object.assign(s.el,{name:t.name,w:t.w,d:t.d,h:t.h});
+    if (t.furn){ delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=0; s.el.model=t.furn; if (t.wall) objToWall(s.el,true); save(); renderPanel(); draw(); return; }
+    delete s.el.model;
     if (t.ceil){ Object.assign(s.el,{mount:'ceil', lamp:t.lamp, hang:t.hang, rot:0}); delete s.el.z; }
     else { delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=t.z; objToWall(s.el,true); }
     save(); renderPanel(); draw(); return; }
@@ -1170,7 +1177,29 @@ const OBJ_TPL = {
   dl:  {ic:'🪔', name:'Pendelleuchte', w:0.40, d:0.40, h:0.25, hang:0.60, ceil:true, lamp:'pendel'},
   da:  {ic:'⚪', name:'Deckenleuchte', w:0.35, d:0.35, h:0.10, hang:0,    ceil:true, lamp:'aufbau'},
   sp:  {ic:'🔆', name:'Einbaustrahler', w:0.08, d:0.08, h:0.02, hang:0,   ceil:true, lamp:'spot'},
+  // Möbel mit 3D-Modell (Maße typisch, danach anpassbar)
+  sofa:  {ic:'🛋️', name:'Sofa',        w:2.00, d:0.90, h:0.85, furn:'sofa'},
+  bett:  {ic:'🛏️', name:'Bett',        w:1.60, d:2.10, h:0.95, furn:'bett', wall:true},
+  tisch: {ic:'🪑', name:'Esstisch',    w:1.60, d:0.90, h:0.75, furn:'tisch'},
+  stuhl: {ic:'💺', name:'Stuhl',       w:0.45, d:0.50, h:0.90, furn:'stuhl'},
+  schr:  {ic:'🚪', name:'Schrank',     w:1.50, d:0.60, h:2.00, furn:'schrank', wall:true},
+  komm:  {ic:'🗄️', name:'Kommode',     w:1.00, d:0.45, h:0.80, furn:'kommode', wall:true},
+  regal: {ic:'📚', name:'Regal',       w:0.80, d:0.35, h:1.80, furn:'regal', wall:true},
+  kue:   {ic:'🍳', name:'Küchenzeile', w:2.40, d:0.60, h:0.90, furn:'kueche', wall:true},
+  wc:    {ic:'🚽', name:'WC',          w:0.38, d:0.60, h:0.80, furn:'wc', wall:true},
+  wb:    {ic:'🚰', name:'Waschbecken', w:0.60, d:0.45, h:0.85, furn:'waschbecken', wall:true},
+  wan:   {ic:'🛁', name:'Badewanne',   w:1.70, d:0.75, h:0.58, furn:'wanne', wall:true},
+  du:    {ic:'🚿', name:'Dusche',      w:0.90, d:0.90, h:2.00, furn:'dusche', wall:true},
+  pfl:   {ic:'🪴', name:'Pflanze',     w:0.45, d:0.45, h:1.20, furn:'pflanze'},
 };
+// 3D-Form eines Objekts: ausdrücklich gewählt, sonst aus dem Namen erraten (mit Seitenfotos bleibt es ein Kasten)
+const FURN_NAMES={sofa:'Sofa',bett:'Bett',tisch:'Tisch',stuhl:'Stuhl',schrank:'Schrank',kommode:'Kommode',regal:'Regal',kueche:'Küchenzeile',wc:'WC',waschbecken:'Waschbecken',wanne:'Badewanne',dusche:'Dusche',heizung:'Heizkörper',pflanze:'Pflanze'};
+function furnOf(el){
+  if (el.model==='box') return null; if (el.model) return el.model;
+  if (['front','back','left','right','top'].some(k=>el.surf?.[k])) return null;
+  const n=(el.name||'').toLowerCase(), m=[['sofa','sofa'],['couch','sofa'],['bett','bett'],['stuhl','stuhl'],['sessel','sofa'],['tisch','tisch'],['kommode','kommode'],['regal','regal'],['küche','kueche'],['kueche','kueche'],['schrank','schrank'],['wc','wc'],['toilette','wc'],['waschbecken','waschbecken'],['waschtisch','waschbecken'],['wanne','wanne'],['dusche','dusche'],['heizkörper','heizung'],['heizung','heizung'],['pflanze','pflanze']];
+  return (m.find(([k])=>n.includes(k))||[])[1]||null;
+}
 // Deckenhöhe an einem Punkt der Skizze (bei Höhen je Ecke gewichtet nach Abstand zu den Ecken)
 function ceilAt(p){
   const r=SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(p,x.pts)); if(!r) return 2.5;
@@ -2186,6 +2215,8 @@ function build3D(){
       const avg=(fts[4]||fts.find(Boolean)).avg||'#999999', side=new THREE.MeshStandardMaterial({color:new THREE.Color(avg), roughness:.75}), topC=side.clone(); topC.color.offsetHSL(0,0,0.06);
       omat=fts.map((t,k)=>{ if(!t) return k===2?topC:side; const img=new Image(), tx=new THREE.Texture(img); img.onload=()=>{ tx.needsUpdate=true; }; img.src=t.src; tx.colorSpace=THREE.SRGBColorSpace; return new THREE.MeshStandardMaterial({map:tx, roughness:.7}); });
     }
+    const fm=furnOf(el);
+    if (fm){ const grp=furnModel(THREE, fm, w, d, h, el.color || (fts[4]?.avg) || null); grp.position.set(c.x, el.z||0, c.z); grp.rotation.y=-(el.rot||0)*Math.PI/180; g.add(grp); return; }
     const om=new THREE.Mesh(bg,omat);
     om.position.set(c.x,0,c.z); om.rotation.y=-(el.rot||0)*Math.PI/180; g.add(om);
     const ed=new THREE.LineSegments(new THREE.EdgesGeometry(bg),mat.edge); ed.position.copy(om.position); ed.rotation.copy(om.rotation); g.add(ed);
@@ -2193,6 +2224,61 @@ function build3D(){
   const box=new THREE.Box3().setFromObject(g), size=box.getSize(new THREE.Vector3());
   const grid=new THREE.GridHelper(Math.ceil(Math.max(size.x,size.z)+4), Math.ceil(Math.max(size.x,size.z)+4), 0xb9c2bd, 0xd5dcd8); grid.position.y=-0.002; g.add(grid);
   scene.add(g);
+}
+/* ---------- Möbel als 3D-Modelle aus Grundkörpern (Maße = Breite w, Tiefe d, Höhe h; Vorderseite +z, Boden y=0) ---------- */
+function furnModel(T, kind, w, d, h, color){
+  const G=new T.Group(), C=v=>new T.Color(v);
+  const M=(c,o={})=>new T.MeshStandardMaterial({color:C(c), roughness:o.r??.7, metalness:o.m??0, transparent:o.a!=null, opacity:o.a??1, side:o.side??T.FrontSide});
+  const main=color||{sofa:'#6f7f8f',bett:'#b9a184',tisch:'#a07850',stuhl:'#a07850',schrank:'#e9e4da',kommode:'#c9a77c',regal:'#c9a77c',kueche:'#f0ede6',heizung:'#f4f4f2'}[kind]||'#ddd9d0';
+  const mMain=M(main), cc=C(main), mLight=M('#'+cc.clone().offsetHSL(0,0,0.07).getHexString()), mDark=M('#'+cc.clone().offsetHSL(0,0,-0.12).getHexString());
+  const white=M('#f7f7f5',{r:.25}), chrome=M('#c8ccd0',{r:.2,m:.8}), black=M('#2b2b2b',{r:.5}), wood=M('#a07850'), glass=M('#cfe6f0',{r:.05,a:.25,side:T.DoubleSide});
+  const box=(x,y,z,bw,bh,bd,m)=>{ const gg=new T.BoxGeometry(Math.max(.002,bw),Math.max(.002,bh),Math.max(.002,bd)); gg.translate(x,y,z); const me=new T.Mesh(gg,m); G.add(me); return me; };
+  const cyl=(x,y,z,r1,r2,hh,m,seg=20)=>{ const gg=new T.CylinderGeometry(r1,r2,hh,seg); gg.translate(x,y,z); G.add(new T.Mesh(gg,m)); };
+  const sph=(x,y,z,rx,ry,rz,m)=>{ const gg=new T.SphereGeometry(1,24,16); gg.scale(rx,ry,rz); gg.translate(x,y,z); G.add(new T.Mesh(gg,m)); };
+  const hw=w/2, hd=d/2, handle=(x,y,z,vert)=>box(x,y,z,vert?.015:.12,vert?.12:.015,.02,chrome);
+  switch(kind){
+    case 'sofa': { const arm=Math.min(.22,w*.12), sh=h*.5, bk=Math.min(.25,d*.28), n=w>1.6?3:2, sw=(w-2*arm)/n;
+      box(0,.06,0,w-.04,.12,d-.04,black); box(0,.12+(sh-.12-.1)/2,0,w,sh-.22,d,mMain);
+      for(let i=0;i<n;i++){ box(-hw+arm+sw*(i+.5),sh-.06,bk/2,sw-.01,.14,d-bk-.02,mLight); box(-hw+arm+sw*(i+.5),sh+(h-sh)*.45,-hd+bk*1.2,sw-.01,(h-sh)*.8,bk*.7,mLight); }
+      box(0,(h)/2+.06,-hd+bk/2,w,h-.12,bk,mMain); [-1,1].forEach(k=>box(k*(hw-arm/2),(sh+.12)/2+.08,0,arm,sh+.06,d,mMain)); break; }
+    case 'bett': { const fh=.3, mt=.22, hb=Math.max(fh+mt+.1,h);
+      box(0,fh/2,0,w,fh-.06,d,mMain); [-1,1].forEach(a=>[-1,1].forEach(b=>box(a*(hw-.04),.03,b*(hd-.04),.06,.06,.06,mDark)));
+      box(0,fh+mt/2-.03,.02,w-.04,mt,d-.08,white); box(0,hb/2,-hd+.04,w,hb,.08,mMain);
+      box(0,fh+mt-.02,hd*.18,w-.02,.08,d*.66,M('#9fb6c8',{r:.9}));
+      const np=w>1.2?2:1; for(let i=0;i<np;i++) sph(np===2?(i?.25:-.25)*w:0,fh+mt+.03,-hd+.32,Math.min(.33,w/np*.4),.07,.16,white); break; }
+    case 'tisch': { const t=.04; box(0,h-t/2,0,w,t,d,mMain); [-1,1].forEach(a=>[-1,1].forEach(b=>box(a*(hw-.06),(h-t)/2,b*(hd-.06),.06,h-t,.06,mDark))); box(0,h-t-.05,0,w-.18,.08,d-.18,mDark); break; }
+    case 'stuhl': { const sh=.46; box(0,sh,0,w,.04,d,mMain); [-1,1].forEach(a=>[-1,1].forEach(b=>box(a*(hw-.03),sh/2,b*(hd-.03),.035,sh,.035,mDark)));
+      [-1,1].forEach(a=>box(a*(hw-.03),sh+(h-sh)/2,-hd+.03,.035,h-sh,.035,mDark)); box(0,h-.12,-hd+.03,w-.04,.18,.03,mMain); break; }
+    case 'schrank': { box(0,h/2,0,w,h,d-.02,mMain); const n=Math.max(1,Math.round(w/.5)), dw=w/n;
+      for(let i=0;i<n;i++){ const x=-hw+dw*(i+.5); box(x,h/2+.02,hd-.005,dw-.006,h-.06,.02,mLight); handle(x+(i%2?-1:1)*(dw/2-.06),h*.5,hd+.01,true); }
+      box(0,.03,0,w-.02,.06,d-.06,mDark); break; }
+    case 'kommode': { box(0,h/2+.04,0,w,h-.08,d-.02,mMain); const n=Math.max(2,Math.round((h-.08)/.22)), dh=(h-.1)/n;
+      for(let i=0;i<n;i++){ const y=.09+dh*(i+.5); box(0,y,hd-.005,w-.03,dh-.012,.02,mLight); handle(0,y,hd+.01,false); }
+      [-1,1].forEach(a=>[-1,1].forEach(b=>cyl(a*(hw-.05),.04,b*(hd-.05),.015,.012,.08,mDark,8))); break; }
+    case 'regal': { const t=.02, n=Math.max(2,Math.round(h/.36)); [-1,1].forEach(a=>box(a*(hw-t/2),h/2,0,t,h,d,mMain)); box(0,h/2,-hd+.005,w,h,.01,mDark);
+      for(let i=0;i<=n;i++) box(0,Math.min(h-t/2,t/2+i*(h-t)/n),0,w-2*t,t,d-.01,mMain);
+      const bc=['#8c3b3b','#2f5d7c','#c9a227','#4f7a4a','#6b4f8f'];
+      for(let i=0;i<n;i++){ let x=-hw+t+.02; const y0=t+i*(h-t)/n; while(x<hw-t-.06){ const bw=.025+((i*7+x*50)%3)*.01, bh=Math.min((h-t)/n-.05,.2+((x*31+i)%3)*.03); if(((x*13+i*5)%5)>3.2){ x+=.05; continue; } box(x+bw/2,y0+bh/2,.0,bw,bh,Math.min(d*.8,.22),M(bc[Math.floor(((x*97+i*3)%5+5)%5)])); x+=bw+.003; } } break; }
+    case 'kueche': { const top=.04, plinth=.1; box(0,plinth/2,-.03,w,plinth,d-.08,mDark); box(0,(h-top+plinth)/2,0,w,h-top-plinth,d-.04,mMain);
+      const n=Math.max(1,Math.round(w/.6)), dw=w/n; for(let i=0;i<n;i++){ const x=-hw+dw*(i+.5); box(x,(h-top+plinth)/2,hd-.015,dw-.006,h-top-plinth-.01,.02,mLight); handle(x,h-top-.08,hd+.005,false); }
+      box(0,h-top/2,0,w+.02,top,d+.02,M('#5d5a55',{r:.4}));
+      if (n>=2){ const sx=-hw+dw*.5; box(sx,h+.001,0,dw*.75,.004,d*.55,chrome); cyl(sx,h+.12,-hd+.08,.012,.012,.24,chrome,10); }
+      if (n>=3){ const hx=-hw+dw*1.5; box(hx,h+.002,0,dw*.85,.004,d*.75,black); } break; }
+    case 'wc': { const bh=.4; box(0,.18,.02,w*.55,.36,d*.5,white); sph(0,bh,hd-d*.42,w/2,.06,d*.4,white); box(0,bh+.03,hd-d*.42,w*.9,.02,d*.72,white);
+      box(0,Math.max(bh+.1,h-.2),-hd+.09,w,Math.min(.4,h-bh),.17,white); cyl(0,h+.005,-hd+.09,.025,.025,.01,chrome,12); break; }
+    case 'waschbecken': { const bt=.18; box(0,h-bt/2,0,w,bt,d,white); sph(0,h-.02,.02,w*.38,.1,d*.34,M('#e4e6e8',{r:.2})); cyl(0,h+.08,-hd+.06,.015,.018,.16,chrome,12); box(0,h+.15,-hd+.1,.025,.02,.1,chrome);
+      box(0,(h-bt)/2,-hd+.06,.12,h-bt,.12,white); break; }
+    case 'wanne': { const t=.06; box(0,h/2,hd-t/2,w,h,t,white); box(0,h/2,-hd+t/2,w,h,t,white); [-1,1].forEach(a=>box(a*(hw-t/2),h/2,0,t,h,d-2*t,white)); box(0,.08,0,w-2*t,.16,d-2*t,M('#e8ecee',{r:.2}));
+      cyl(-hw+.08,h+.1,0,.015,.015,.2,chrome,10); break; }
+    case 'dusche': { box(0,.03,0,w,.06,d,white); box(0,1.0,hd,w,2.0-.06,.008,glass); box(hw,1.0,0,.008,2.0-.06,d,glass);
+      cyl(-hw+.05,1.1,-hd+.05,.012,.012,2.0,chrome,10); cyl(-hw+.05,Math.min(h,2.1)-.05,-hd+.15,.08,.08,.015,chrome,20); break; }
+    case 'heizung': { const n=Math.max(4,Math.round(w/.05)); for(let i=0;i<n;i++) box(-hw+w*(i+.5)/n,h/2,0,w/n*.7,h,d,mMain); box(0,h-.02,0,w,.04,d+.01,mMain); cyl(-hw+.02,h*.8,hd+.02,.02,.02,.06,chrome,10); break; }
+    case 'pflanze': { const ph=Math.min(.35,h*.3); cyl(0,ph/2,0,w*.3,w*.22,ph,M('#b5653c'),20); cyl(0,ph-.01,0,w*.28,w*.28,.02,M('#4a3423'),20); cyl(0,ph+(h-ph)*.3,0,.015,.015,(h-ph)*.6,M('#5a4a2a'),6);
+      const leaf=M('#4f8a3f',{r:.8}), leaf2=M('#3f7533',{r:.8}); [[0,.75,0,.5],[.18,.6,.08,.35],[-.16,.55,-.06,.38],[.05,.9,-.12,.3],[-.1,.85,.12,.32]].forEach(([x,y,z,r],i)=>sph(x*w,ph+(h-ph)*y,z*w,w*r,(h-ph)*.25,w*r,i%2?leaf:leaf2)); break; }
+    default: box(0,h/2,0,w,h,d,mMain);
+  }
+  G.traverse(o=>{ if(o.isMesh){ o.castShadow=o.receiveShadow=false; } });
+  return G;
 }
 function fit3D(){
   const {THREE}=v3, box=new THREE.Box3(); v3.group.children.forEach(o=>{ if(!(o instanceof THREE.GridHelper)) box.expandByObject(o); });
