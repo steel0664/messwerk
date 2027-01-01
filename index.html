@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 j)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 k)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -668,7 +668,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 j)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 k)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -1585,9 +1585,9 @@ function objToPost(el, post){   // Rückseite an die zugewandte Seite einer Stü
   const t=Math.max(0,Math.min(1,((c.x-A.x)*(B.x-A.x)+(c.y-A.y)*(B.y-A.y))/(L*L))), f={x:A.x+(B.x-A.x)*t, y:A.y+(B.y-A.y)*t};
   el.rot=((Math.atan2(-n.x,n.y)*180/Math.PI)%360+360)%360; el.pts=[{x:f.x+n.x*(el.d||0.1)*ppm/2, y:f.y+n.y*(el.d||0.1)*ppm/2}]; }
 function postRow(el){ if (lvlOf(el) || isCeil(el) || ['stuetze','balken'].includes(furnOf(el))) return ''; const ppm=objPPM(el), c=el.pts[0];
-  const P=SK().els.filter(o=>o.type==='obj' && ['stuetze','balken'].includes(furnOf(o)) && Math.min(...objCorners(o).map((A,i,q)=>distSeg(c,A,q[(i+1)%4]))) < 2*ppm);
+  const P=SK().els.filter(o=>o.type==='obj' && ['stuetze','balken','treppe','wendel'].includes(furnOf(o)) && Math.min(...objCorners(o).map((A,i,q)=>distSeg(c,A,q[(i+1)%4]))) < 2*ppm);
   if (!P.length) return '';
-  return `<div class="row" style="margin-top:4px"><span class="muted">An Stütze/Balken:</span>${P.map(o=>`<button class="b sm" data-a="objPost" data-id="${o.id}">${furnOf(o)==='balken'?'➖':'🪵'} ${esc(o.name||'Objekt')} (${fmt(Math.hypot(o.pts[0].x-c.x,o.pts[0].y-c.y)/ppm)})</button>`).join('')}</div>`; }
+  return `<div class="row" style="margin-top:4px"><span class="muted">An Stütze/Balken/Treppe:</span>${P.map(o=>`<button class="b sm" data-a="objPost" data-id="${o.id}">${{balken:'➖',treppe:'🪜',wendel:'🌀'}[furnOf(o)]||'🪵'} ${esc(o.name||'Objekt')} (${fmt(Math.hypot(o.pts[0].x-c.x,o.pts[0].y-c.y)/ppm)})</button>`).join('')}</div>`; }
 function lvlOver(el){ return lvlOf(el) ? null : SK().els.find(lv=>lvlOf(lv)==='ebene' && inPoly(el.pts[0], lvlPx(lv))); }
 function lvlEdgeRow(el){ const lv=lvlOver(el); if(!lv) return ''; const q=lvlPx(lv), tol=0.04*objPPM(el), oc=objCorners(el);
   const cur=q.map((A,i)=>{ const B=q[(i+1)%q.length]; return oc.some((C,k)=>{ const D=oc[(k+1)%4]; return distSeg(C,A,B)<tol && distSeg(D,A,B)<tol; }); });
