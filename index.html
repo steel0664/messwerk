@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 e)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 f)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -667,7 +667,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 e)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 f)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -1089,7 +1089,8 @@ function renderPanel(focusFirst){
   { const f=fsTarget(s), what={seg:'dieses Wandmaßes',room:'aller Beschriftungen im Raum',open:'dieser Beschriftung',line:'dieses Maßes',text:'dieses Textes',obj:'dieser Beschriftung'}[s.type];
     if (f) h+=`<div class="row fsrow" style="margin-top:8px"><span class="muted">Schriftgröße ${what}</span><button class="b sm" data-a="fs-">A−</button><b>${Math.round((f.o[f.k]||1)*100)} %</b><button class="b sm" data-a="fs+">A+</button>${(f.o[f.k]||1)!==1?'<button class="b sm" data-a="fs0">Standard</button>':''}</div>`; }
   const delTxt={room:'Raum löschen', seg:'Ganzen Raum löschen', open:'Entfernen'}[s.type] || 'Löschen';
-  h += `<div class="row" style="margin-top:8px"><button class="b sm d" data-a="del">${delTxt}</button><button class="b sm" data-a="close">Fertig</button></div>`;
+  const cpTxt={obj:'⧉ Kopieren',text:'⧉ Kopieren',line:'⧉ Kopieren',room:'⧉ Raum kopieren',seg:'⧉ Raum kopieren'}[s.type];
+  h += `<div class="row" style="margin-top:8px">${cpTxt?`<button class="b sm" data-a="copy">${cpTxt}</button>`:''}<button class="b sm d" data-a="del">${delTxt}</button><button class="b sm" data-a="close">Fertig</button></div>`;
   box.innerHTML=h;
   if (focusFirst) markFocus(box.querySelector('input[type=number]'));
 }
@@ -1242,6 +1243,15 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='swing'){ s.o.swing=!s.o.swing; save(); draw(); return; }
   if (a==='into'){ pushHist(); if (e.target.dataset.v==='1') s.o.out=true; else delete s.o.out; save(); renderPanel(); draw(); return; }
   if (a==='close'){ skSelected=null; renderPanel(); draw(); return; }
+  if (a==='copy'){ pushHist(); const cl=o=>{ const c=JSON.parse(JSON.stringify(o)); c.id=uid(); delete c.dock; (c.openings||[]).forEach(op=>op.id=uid()); return c; };
+    const mv=(o,dx,dy)=>{ o.pts=o.pts.map(q=>({x:q.x+dx,y:q.y+dy})); return o; };
+    let sel;
+    if (s.type==='room'||s.type==='seg'){ const r=s.el, xs=r.pts.map(q=>q.x), dx=Math.max(...xs)-Math.min(...xs)+0.6*(roomPPM(r)||SK().ppm||60);
+      const objs=SK().els.filter(o=>o.type==='obj'&&inPoly(o.pts[0],r.pts)); const nr=mv(cl(r),dx,0); nr.name=(r.name||'Raum')+' (Kopie)'; SK().els.push(nr, ...objs.map(o=>mv(cl(o),dx,0)));
+      sel={type:'room',el:nr}; }
+    else if (s.type==='obj'){ const o=s.el, ppm=objPPM(o), a0=(o.rot||0)*Math.PI/180, st=((o.w||0.5)+0.2)*ppm; const c=mv(cl(o),Math.cos(a0)*st,Math.sin(a0)*st); SK().els.push(c); sel={type:'obj',el:c}; }
+    else { const off=0.5*(SK().ppm||60); const c=mv(cl(s.el),off,off); SK().els.push(c); sel={type:s.type,el:c}; }
+    skSelected=sel; save(); renderPanel(); draw(); toast('Kopie eingefügt – lange drücken und ziehen zum Verschieben'); return; }
   if (a==='del'){
     if ((s.type==='room'||s.type==='seg') && !confirm('Ganzen Raum „'+(s.el.name||'Raum')+'“ löschen?')) return;
     pushHist();
