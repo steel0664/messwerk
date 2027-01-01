@@ -1161,6 +1161,7 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='rail'){ pushHist(); const k=e.target.dataset.s; (s.el.rail ||= {})[k]=!s.el.rail[k]; save(); renderPanel(); draw(); return; }
   if (a==='posts'){ pushHist(); s.el.posts = s.el.posts===false; save(); renderPanel(); draw(); return; }
   if (a==='onLevel'){ pushHist(); const lv=levelUnder(s.el); s.el.z = e.target.dataset.v==='1'&&lv ? lvlTop(lv) : 0; save(); renderPanel(); draw(); return; }
+  if (a==='stThru'){ const lv=nearestLevel(s.el); if(!lv) return; pushHist(); stFit(s.el,lv); stairThrough(s.el,lv); save(); renderPanel(); draw(); toast('Treppe führt jetzt durch eine Deckenöffnung'); return; }
   if (a==='stFit'){ const lv=nearestLevel(s.el); if(!lv) return; pushHist(); stFit(s.el,lv); stairAttach(s.el,lv); save(); renderPanel(); draw(); toast('Höhe '+fmt(s.el.h)+' übernommen und angelegt'); return; }
   if (a==='addStair'){ pushHist(); const kind=e.target.dataset.v, T=OBJ_TPL[kind==='wendel'?'wend':'trep'];
     const st={id:uid(), type:'obj', pts:[{...s.el.pts[0]}], name:T.name, w:T.w, d:T.d, h:T.h, rot:0, model:kind};
@@ -1266,6 +1267,7 @@ function lvlPoly(el){
   const c=el.lcorner||'fr'; if (c[1]==='l') P=P.map(([x,z])=>[-x,z]).reverse(); if (c[0]==='b') P=P.map(([x,z])=>[x,-z]).reverse();
   return P;
 }
+const lvlArea = el => Math.max(0, polyA(lvlPoly(el)) - lvlHoles(el).reduce((a,h)=>a+polyA(h.pts),0));
 const polyA = P => Math.abs(P.reduce((s,q,i)=>{ const r=P[(i+1)%P.length]; return s+q[0]*r[1]-r[0]*q[1]; },0))/2;
 const inPolyL = (x,z,P) => inPoly({x,y:z}, P.map(([a,b])=>({x:a,y:b})));
 function lvlPx(el){ if (lvlOf(el)!=='ebene') return objCorners(el); const ppm=objPPM(el), c=el.pts[0], a=(el.rot||0)*Math.PI/180, co=Math.cos(a), si=Math.sin(a);
@@ -1274,6 +1276,23 @@ function lvlPx(el){ if (lvlOf(el)!=='ebene') return objCorners(el); const ppm=ob
 const railKeys = el => el.lform==='L' ? lvlPoly(el).map((_,i)=>'e'+i) : ['back','right','front','left'];
 function railDefault(el){ const P=lvlPoly(el), hd=(el.d||1)/2, back=z=>Math.abs(z+hd)<1e-6; el.rail={};
   railKeys(el).forEach((k,i)=>{ const A=P[i], B=P[(i+1)%P.length]; if (!back(A[1]) && !back(B[1])) el.rail[k]=true; }); el.railN=P.length; }
+// Deckenöffnungen (Treppenlöcher): Treppen, deren oberes Ende mitten in der Zwischendecke liegt, schneiden ein Loch (lokal, Meter)
+function lvlHoles(lv){
+  const P=lvlPoly(lv), ppm=objPPM(lv), a0=(lv.rot||0)*Math.PI/180, top=lvlTop(lv), xs=P.map(q=>q[0]), zs=P.map(q=>q[1]);
+  const bx=[Math.min(...xs)+0.003, Math.max(...xs)-0.003], bz=[Math.min(...zs)+0.003, Math.max(...zs)-0.003], cl=(v,[a,b])=>Math.max(a,Math.min(b,v));
+  const edgeD=(x,z)=>Math.min(...P.map((A,i)=>{ const B=P[(i+1)%P.length]; return distSeg({x,y:z},{x:A[0],y:A[1]},{x:B[0],y:B[1]}); }));
+  return SK().els.filter(st=>['treppe','wendel'].includes(lvlOf(st)) && Math.abs((st.h||0)-top)<0.3).flatMap(st=>{
+    const dx=(st.pts[0].x-lv.pts[0].x)/ppm, dy=(st.pts[0].y-lv.pts[0].y)/ppm, cx=dx*Math.cos(a0)+dy*Math.sin(a0), cz=-dx*Math.sin(a0)+dy*Math.cos(a0);
+    const ar=((st.rot||0)-(lv.rot||0))*Math.PI/180, co=Math.cos(ar), si=Math.sin(ar), toL=(x,y)=>[cx+x*co-y*si, cz+x*si+y*co];
+    const k=lvlOf(st), w=st.w||0.8, d=k==='wendel'?w:(st.d||3), ex=stairExit(k,w,d), [ex0,ez0]=toL(ex.x,ex.z);
+    if (!inPolyL(ex0,ez0,P) || edgeD(ex0,ez0)<0.3) return [];
+    if (k==='wendel'){ const r=w/2+0.05; return [{pts:[...Array(20)].map((_,j)=>{ const t=j/20*2*Math.PI; return [cl(cx+r*Math.cos(t),bx), cl(cz+r*Math.sin(t),bz)]; }), rails:[], st}]; }
+    const hl=Math.max(0.8, Math.min(d, d*(1-((lv.z||0)-2.0)/(st.h||2.4))));   // so lang, dass man darunter aufrecht gehen kann (2 m)
+    const pts=[[-w/2-0.03,-d/2],[w/2+0.03,-d/2],[w/2+0.03,-d/2+hl],[-w/2-0.03,-d/2+hl]].map(([x,y])=>{ const [a,b]=toL(x,y); return [cl(a,bx),cl(b,bz)]; });
+    const onB=(A,B)=>[[0,bx],[1,bz]].some(([k,r])=>r.some(v=>Math.abs(A[k]-v)<1e-6 && Math.abs(B[k]-v)<1e-6));   // Kante liegt am Rand (Wand/Außenkante): kein Geländer
+    return [{pts, rails:[false,true,true,true].map((r,i)=>r && !onB(pts[i],pts[(i+1)%4])), st}];   // oben (Austritt) offen
+  });
+}
 function railFix(el){ if (el.lform==='L' && el.railN!==lvlPoly(el).length) railDefault(el); }
 function stairSteps(el){ const H=el.h||2.4, wd=lvlOf(el)==='wendel', n=Math.max(wd?3:2,Math.round(H/(wd?0.19:0.18))); return {n, rise:H/n, go: wd?null:(el.d||3)/n}; }
 function stFit(st, lv){ st.h=Math.round(lvlTop(lv)*100)/100; if (lvlOf(st)!=='wendel'){ const n=Math.max(2,Math.round(st.h/0.18)); st.d=Math.round(n*0.26*100)/100; } }
@@ -1283,6 +1302,11 @@ function stairPlace(st, lv, side){
   else { const P=lvlPoly(lv), hd=lv.d/2, xs=P.filter(q=>Math.abs(q[1]-hd)<1e-6).map(q=>q[0]), xR=xs.length?Math.max(...xs):lv.w/2;   // rechtes Ende der vordersten Kante
     x=wd ? xR-0.45*r-0.05 : xR-st.w/2; y=wd ? hd+r/2 : hd+st.d/2; st.rot=lv.rot||0; }   // vor der Vorderkante
   x*=ppm; y*=ppm; st.z=0; st.pts=[{x:c.x+x*co-y*si, y:c.y+x*si+y*co}];
+}
+function stairThrough(st, lv){   // Treppe unter die Zwischendecke: läuft Richtung Rückwand, oben bleibt 0,9 m Podest
+  const ppm=objPPM(lv), a=(lv.rot||0)*Math.PI/180, co=Math.cos(a), si=Math.sin(a), c=lv.pts[0], P=lvlPoly(lv), hd=lv.d/2, wd=lvlOf(st)==='wendel';
+  const xR=Math.max(...P.filter(q=>q[1]<-hd+1e-6).map(q=>q[0])), x=xR-(st.w||0.8)/2-0.01, y=wd ? -hd+0.9+(st.w||1.6)/2 : -hd+0.9+st.d/2;
+  st.rot=lv.rot||0; st.z=0; st.pts=[{x:c.x+(x*co-y*si)*ppm, y:c.y+(x*si+y*co)*ppm}];
 }
 function fitsRoom(el, ref){ const r=SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(ref.pts[0],x.pts)); if(!r) return true; const c=el.pts[0];
   return objCorners(el).every(q=>inPoly({x:c.x+(q.x-c.x)*0.97, y:c.y+(q.y-c.y)*0.97}, r.pts)); }
@@ -1297,7 +1321,7 @@ const stairExit = (kind,w,d) => kind==='wendel' ? {x:0.433*w/2, z:-w/4, b:0.866*
 const cmTxt = v => Math.round(v*100)+' cm';
 function lvlInfo(el){
   if (lvlOf(el)==='ebene'){ const top=lvlTop(el), up=ceilAt(el.pts[0])-top;
-    return `Boden oben auf <b>${fmt(top)}</b> · Kopfhöhe oben <b>${fmt(up)}</b>${up<2?' ⚠️ wenig – Raumhöhe prüfen':''} · Fläche <b>${fmt(polyA(lvlPoly(el)),'area')}</b>`; }
+    return `Boden oben auf <b>${fmt(top)}</b> · Kopfhöhe oben <b>${fmt(up)}</b>${up<2?' ⚠️ wenig – Raumhöhe prüfen':''} · Fläche <b>${fmt(lvlArea(el),'area')}</b>${lvlHoles(el).length?' (ohne Treppenloch)':''}`; }
   const {n,rise,go}=stairSteps(el);
   return `${n} Stufen · Steigung <b>${cmTxt(rise)}</b>${go?` · Auftritt <b>${cmTxt(go)}</b>`:''}${rise>0.21||(go&&go<0.21)?' ⚠️ sehr steil':''}`;
 }
@@ -1325,7 +1349,8 @@ function lvlPanel(el){
   return `<b>${m==='wendel'?'🌀 Wendeltreppe':'🪜 Treppe'}</b>${head}
     ${m==='wendel'?numField('Durchmesser','objw',el.w):numField('Breite','objw',el.w)+numField('Lauflänge (waagerecht)','objd',el.d)}${numField('Höhe (Boden bis oben)','objh',el.h)}
     <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
-    ${lv?`<div class="row" style="margin-top:4px"><button class="b sm p" data-a="stFit">🔗 An Zwischendecke anpassen &amp; anlegen</button></div>`:''}
+    ${lv?`<div class="row" style="margin-top:4px"><button class="b sm p" data-a="stFit">🔗 An Zwischendecke anpassen &amp; anlegen</button><button class="b sm" data-a="stThru">🕳 Durch Deckenöffnung</button></div>
+      <p class="muted" style="margin:2px 0">Endet die Treppe oben mitten in der Zwischendecke, bekommt diese automatisch ein Treppenloch mit Geländer.</p>`:''}
     <p class="muted" style="margin:2px 0">${m==='wendel'?'Der Pfeil zeigt die Laufrichtung nach oben.':'Die dicke Kante ist der Antritt (unten), der Pfeil zeigt nach oben.'}</p>
     ${col}${rot}`;
 }
@@ -1738,6 +1763,9 @@ function drawLvl(el,sc,tf){   // Zwischendecke: gestrichelt + schraffiert; Trepp
     ctx.save(); ctx.clip(); ctx.globalAlpha=.3; ctx.lineWidth=1*sc; const xs=q.map(p=>p.x), ys=q.map(p=>p.y), x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys), st=14*sc;
     for (let t=x0-(y1-y0); t<x1; t+=st) line({x:t,y:y1},{x:t+(y1-y0),y:y0}); ctx.restore();
     ctx.lineWidth=4*sc; keys.forEach((k,i)=>{ if (el.rail?.[k]) line(q[i],q[(i+1)%q.length]); });
+    lvlHoles(el).forEach(hh=>{ const hp=hh.pts.map(([x,z])=>L(x,z)); ctx.beginPath(); hp.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath();
+      ctx.fillStyle='rgba(255,255,255,.55)'; ctx.fill(); ctx.lineWidth=1.5*sc; ctx.setLineDash([4*sc,3*sc]); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth=4*sc;
+      hh.rails.forEach((r,i)=>{ if (r) line(hp[i],hp[(i+1)%hp.length]); }); });
     ctx.restore();
     if (sel && el.lform==='L') q.forEach((p,i)=>{ const r=q[(i+1)%q.length]; label((p.x+r.x)/2,(p.y+r.y)/2,String(i+1),col,sc*0.7*tf); });
     const lc = el.lform==='L' ? (()=>{ const P=lvlPoly(el); let best=null; for (let gx=1;gx<10;gx++) for (let gz=1;gz<10;gz++){ const x=-w/2+w*gx/10, z=-d/2+d*gz/10; if(!inPolyL(x,z,P)) continue;   // Beschriftung in den breiten Teil
@@ -2402,7 +2430,8 @@ function build3D(){
       stairsW.forEach(S2=>{ if (Math.abs(S2.h-top)>0.3) return; const ex=stairExit(S2.kind,S2.w,S2.d), wp=rotY(ex.x,ex.z,S2.ry), l=rotY(S2.cx+wp.x-c.x, S2.cz+wp.z-c.z, -ry);
         P.forEach((A,i)=>{ const B=P[(i+1)%P.length], Le=Math.hypot(B[0]-A[0],B[1]-A[1]), ux=(B[0]-A[0])/Le, uz=(B[1]-A[1])/Le, t=(l.x-A[0])*ux+(l.z-A[1])*uz, dn=Math.abs((l.x-A[0])*-uz+(l.z-A[1])*ux);
           if (dn<0.3 && t>-0.3 && t<Le+0.3) (gaps[keys[i]] ||= []).push([t-ex.b/2, t+ex.b/2]); }); });
-      lo={rail:el.rail||{}, keys, poly:P, posts:el.posts!==false, z:el.z||0, gaps}; v3.lvls.push({cx:c.x, cz:c.z, ry, w, d, top, poly:P}); }
+      const holes=lvlHoles(el);
+      lo={rail:el.rail||{}, keys, poly:P, holes, posts:el.posts!==false, z:el.z||0, gaps}; v3.lvls.push({cx:c.x, cz:c.z, ry, w, d, top, poly:P, holes:holes.map(hh=>hh.pts)}); }
     if (fm){ const grp=furnModel(THREE, fm, w, d, h, el.color || (fts[4]?.avg) || null, lo); grp.position.set(c.x, el.z||0, c.z); grp.rotation.y=-(el.rot||0)*Math.PI/180; g.add(grp); return; }
     const om=new THREE.Mesh(bg,omat);
     om.position.set(c.x,0,c.z); om.rotation.y=-(el.rot||0)*Math.PI/180; g.add(om);
@@ -2495,7 +2524,8 @@ function furnModel(T, kind, w, d, h, color, lo){
     case 'dusche': { box(0,.03,0,w,.06,d,white); box(0,1.0,hd,w,2.0-.06,.008,glass); box(hw,1.0,0,.008,2.0-.06,d,glass);
       cyl(-hw+.05,1.1,-hd+.05,.012,.012,2.0,chrome,10); cyl(-hw+.05,Math.min(h,2.1)-.05,-hd+.15,.08,.08,.015,chrome,20); break; }
     case 'ebene': { const P=lo?.poly||[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]], keys=lo?.keys||['back','right','front','left'];
-      const sh=new T.Shape(P.map(([x,z])=>new T.Vector2(x,z))), sg=new T.ExtrudeGeometry(sh,{depth:h, bevelEnabled:false}); sg.rotateX(Math.PI/2); sg.translate(0,h,0); G.add(new T.Mesh(sg,mMain));
+      const sh=new T.Shape(P.map(([x,z])=>new T.Vector2(x,z))); (lo?.holes||[]).forEach(hh=>sh.holes.push(new T.Path(hh.pts.map(([x,z])=>new T.Vector2(x,z)))));
+      const sg=new T.ExtrudeGeometry(sh,{depth:h, bevelEnabled:false}); sg.rotateX(Math.PI/2); sg.translate(0,h,0); G.add(new T.Mesh(sg,mMain));
       const ug=new T.ShapeGeometry(sh); ug.rotateX(Math.PI/2); ug.translate(0,-.003,0); G.add(new T.Mesh(ug,M('#f7f7f5',{r:.5,side:T.DoubleSide})));
       const inside=(x,z)=>inPolyL(x,z,P), nIn=(A,B)=>{ const L=Math.hypot(B[0]-A[0],B[1]-A[1]), ux=(B[0]-A[0])/L, uz=(B[1]-A[1])/L, mx=(A[0]+B[0])/2, mz=(A[1]+B[1])/2; return inside(mx-uz*.02, mz+ux*.02) ? [-uz,ux] : [uz,-ux]; };
       const post=M('#7c7f82',{m:.6,r:.35});
@@ -2507,6 +2537,9 @@ function furnModel(T, kind, w, d, h, color, lo){
         cut(Le,lo.gaps?.[keys[i]]).forEach(([a,b])=>{ const m=(a+b)/2, at=t=>[A[0]+ux*t+n[0]*.03, A[1]+uz*t+n[1]*.03], [mx,mz]=at(m);
           bar(mx,h+rh/2,mz,b-a,rh-.1,.012,ang,glass); bar(mx,h+rh,mz,b-a+.02,.04,.06,ang,mDark);
           [a,b].forEach(t=>{ const [x,z]=at(t); box(x,h+rh/2,z,.04,rh,.04,chrome); }); }); });
+      (lo?.holes||[]).forEach(hh=>hh.rails.forEach((on,i)=>{ if(!on) return; const A=hh.pts[i], B=hh.pts[(i+1)%hh.pts.length], Le=Math.hypot(B[0]-A[0],B[1]-A[1]); if (Le<0.1) return;   // Geländer ums Treppenloch
+        const ux=(B[0]-A[0])/Le, uz=(B[1]-A[1])/Le, ang=Math.atan2(-uz,ux), mx=(A[0]+B[0])/2, mz=(A[1]+B[1])/2;
+        bar(mx,h+rh/2,mz,Le,rh-.1,.012,ang,glass); bar(mx,h+rh,mz,Le+.02,.04,.06,ang,mDark); [A,B].forEach(V=>box(V[0],h+rh/2,V[1],.04,rh,.04,chrome)); }));
       break; }
     case 'treppe': { const n=Math.max(2,Math.round(h/0.18)), r=h/n, g=d/n;
       for (let i=0;i<n;i++) box(0,(i+1)*r-.02,hd-g*(i+.5),w-.08,.04,g+.02,mMain);
@@ -2573,7 +2606,7 @@ function walkFloor(q, y){
       const sy=(Math.floor(rel/(tot/S2.n))+1)*S2.h/S2.n; if (Math.abs(sy-y)<tol) return sy; if (y<tol && sy<tol) return 0; return null; }
     if (Math.abs(l.x)<S2.w/2 && Math.abs(l.z)<S2.d/2){ const sy=Math.max(0,Math.min(1,(S2.d/2-l.z)/S2.d))*S2.h; if (Math.abs(sy-y)<tol) return sy; return null; }
   }
-  for (const L of v3.lvls||[]){ const l=rotY(q.x-L.cx, q.z-L.cz, -L.ry); if (inPolyL(l.x,l.z,L.poly) && Math.abs(L.top-y)<tol) return L.top; }
+  for (const L of v3.lvls||[]){ const l=rotY(q.x-L.cx, q.z-L.cz, -L.ry); if (inPolyL(l.x,l.z,L.poly) && !(L.holes||[]).some(hp=>inPolyL(l.x,l.z,hp)) && Math.abs(L.top-y)<tol) return L.top; }
   return y<tol ? 0 : null;
 }
 function walkRoomAt(p){ return v3.roomsW.find(r=>inPolyXZ(p,r.pts)); }
