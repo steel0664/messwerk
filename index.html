@@ -1031,7 +1031,7 @@ function renderPanel(focusFirst){
           +numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
           +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`
         : numField('Breite','objw',s.el.w)+numField('Tiefe','objd',s.el.d)+numField('Höhe','objh',s.el.h)+numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)
-          +'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button>'
+          +wallRow(s.el)+'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button>'
           +(()=>{ const lv=levelUnder(s.el); if(!lv) return ''; const t=lvlTop(lv); return Math.abs((s.el.z||0)-t)<0.01 ? '<button class="b sm" data-a="onLevel" data-v="0">⬇ Auf den Boden</button>' : `<button class="b sm p" data-a="onLevel" data-v="1">⬆ Auf die Zwischendecke (${fmt(t)})</button>`; })()+'</div>'}
       ${isCeil(s.el)?'':`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
       ${surfRow('Vorne','front',s.el.surf?.front,'Jede Seite des Möbels fotografieren und im Ausschnitt die 4 Ecken auf die Ecken dieser Seite setzen – erscheint in der 3D-Ansicht. Seiten ohne Foto bekommen die Farbe aus dem Vorderseiten-Foto.',true)}
@@ -1178,6 +1178,8 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='rail'){ pushHist(); const k=e.target.dataset.s; (s.el.rail ||= {})[k]=!s.el.rail[k]; save(); renderPanel(); draw(); return; }
   if (a==='posts'){ pushHist(); s.el.posts = s.el.posts===false; save(); renderPanel(); draw(); return; }
   if (a==='onLevel'){ pushHist(); const lv=levelUnder(s.el); s.el.z = e.target.dataset.v==='1'&&lv ? lvlTop(lv) : 0; save(); renderPanel(); draw(); return; }
+  if (a==='objWall'){ const r=objRoom(s.el); if(!r) return; pushHist(); const i=+e.target.dataset.i; objToWallI(s.el,r,i); save(); renderPanel(); draw(); toast('An Wand '+(i+1)+' gesetzt'); return; }
+  if (a==='stFlip'){ pushHist(); s.el.rot=((s.el.rot||0)+180)%360; save(); renderPanel(); draw(); toast('Laufrichtung umgedreht'); return; }
   if (a==='stNotch'){ const lv=nearestLevel(s.el); if(!lv) return; pushHist(); const r=stairNotch(s.el,lv);
     const msg={L:'Zwischendecke ist jetzt eine L-Form – über der Treppe frei', narrow:'Zwischendecke endet jetzt neben der Treppe', none:'Die Zwischendecke liegt nicht über der Treppe', wide:'Treppe ist breiter als die Zwischendecke – bitte Maße prüfen', middle:'Treppe liegt mitten unter der Zwischendecke – dafür „🕳 Durch Deckenöffnung“ nutzen'}[r];
     save(); renderPanel(); draw(); toast(msg); return; }
@@ -1422,6 +1424,7 @@ function lvlPanel(el){
   return `<b>${m==='wendel'?'🌀 Wendeltreppe':'🪜 Treppe'}</b>${head}
     ${m==='wendel'?numField('Durchmesser','objw',el.w):numField('Breite','objw',el.w)+numField('Lauflänge (waagerecht)','objd',el.d)}${numField('Höhe (Boden bis oben)','objh',el.h)}
     <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
+    ${wallRow(el)}
     ${lv?`<div class="row" style="margin-top:4px"><button class="b sm p" data-a="stFit">🔗 An Zwischendecke anpassen &amp; anlegen</button><button class="b sm" data-a="stThru">🕳 Durch Deckenöffnung</button><button class="b sm" data-a="stNotch">✂ Zwischendecke über der Treppe aussparen</button></div>
       <p class="muted" style="margin:2px 0">Endet die Treppe oben mitten in der Zwischendecke, bekommt diese automatisch ein Treppenloch mit Geländer.</p>`:''}
     <p class="muted" style="margin:2px 0">${m==='wendel'?'Der Pfeil zeigt die Laufrichtung nach oben.':'Die dicke Kante ist der Antritt (unten), der Pfeil zeigt nach oben.'}</p>
@@ -1450,6 +1453,24 @@ function objToWall(el, quiet, only){   // only={r,i}: genau an diese Wand
   if(!quiet) toast('An Wand '+(best.i+1)+' · '+(best.r.name||'Raum')+' gesetzt');
   return true;
 }
+
+function objRoom(el){ const c=el.pts[0]; return SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(c,x.pts)) || (nearestWall(c,1e9)?.el); }
+function objWalls(el){   // an welchen Wänden liegt eine Seite des Objekts an? (in Ecken zwei)
+  const r=objRoom(el); if(!r) return []; const tol=0.04*(roomPPM(r)||objPPM(el)), q=objCorners(el);
+  return r.pts.map((_,i)=>i).filter(i=>{ const [a,b]=segPts(r,i); return q.some((A,k)=>{ const B=q[(k+1)%q.length]; return distSeg(A,a,b)<tol && distSeg(B,a,b)<tol; }); });
+}
+function objToWallI(el, r, i){   // an genau diese Wand; Treppen mit der Längsseite, Laufrichtung bleibt erhalten
+  const [a,b]=segPts(r,i), dx=b.x-a.x, dy=b.y-a.y, Lp=Math.hypot(dx,dy)||1, c=el.pts[0], ppm=roomPPM(r)||objPPM(el), nin=inNormal(r,i);
+  const st=['treppe','wendel'].includes(lvlOf(el)), along=(st?(lvlOf(el)==='wendel'?el.w:el.d):el.w)||0.5, depth=(st?el.w:el.d)||0.1;
+  let t=((c.x-a.x)*dx+(c.y-a.y)*dy)/(Lp*Lp); const hl=along*ppm/2/Lp; t=hl>=0.5?0.5:Math.max(hl,Math.min(1-hl,t));
+  const base=Math.atan2(-nin.x, nin.y)*180/Math.PI;
+  if (st){ const up={x:Math.sin(((el.rot||0))*Math.PI/180), y:-Math.cos(((el.rot||0))*Math.PI/180)}, dir=(up.x*dx+up.y*dy)>=0?1:-1;   // Treppe steigt Richtung -y (lokal)
+    el.rot=((base+(dir>0?90:-90))%360+360)%360; } else el.rot=(base%360+360)%360;
+  el.pts=[{x:a.x+dx*t+nin.x*depth*ppm/2, y:a.y+dy*t+nin.y*depth*ppm/2}];
+}
+function wallRow(el){ const r=objRoom(el); if(!r) return ''; const cur=objWalls(el), st=['treppe','wendel'].includes(lvlOf(el));
+  return `<div class="row" style="margin-top:4px"><span class="muted">An Wand:</span>${r.pts.map((_,i)=>`<button class="b sm${cur.includes(i)?' p':''}" data-a="objWall" data-i="${i}">Wand ${i+1}${r.vals[i]!=null?' ('+fmt(r.vals[i])+')':''}</button>`).join('')}${st&&lvlOf(el)==='treppe'?'<button class="b sm" data-a="stFlip">⇅ Laufrichtung umdrehen</button>':''}</div>
+    <p class="muted" style="margin:2px 0">${st?'Die Treppe liegt mit einer Längsseite an der gewählten Wand (grün).':'Die Rückseite liegt an der gewählten Wand (grün).'} Entlang der Wand kannst du sie danach noch verschieben.</p>`; }
 
 /* ---------- Räume einer Etage verbinden ---------- */
 let dockUI={el:null};
