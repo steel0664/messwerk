@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 n)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 p)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -237,7 +237,7 @@
       <button class="b" id="bkExp">Backup exportieren (JSON)</button>
       <label class="b" style="cursor:pointer">Backup importieren…<input type="file" accept=".json" id="bkImp" hidden></label>
     </div>
-    <p class="muted">Alle Daten werden lokal im Browser gespeichert (localStorage).</p>
+    <p class="muted">Alle Daten werden lokal auf diesem Gerät gespeichert (IndexedDB – genug Platz auch für viele Fotos). Ein Backup schützt trotzdem vor Verlust, z. B. beim Löschen der Browserdaten.</p>
   </div>
 </section>
   <div class="card hidden" id="recentCard">
@@ -320,10 +320,27 @@ function load(){
   try{S = JSON.parse(localStorage.getItem('messwerk')||'')}catch(e){}
   if(!S || !S.projects?.length){S = {unit:'m', projects:[newProject('Mein erstes Projekt')]}; S.current=S.projects[0].id}
 }
+// Hauptspeicher: IndexedDB (groß, für Fotos); localStorage nur als schnelle Kopie bzw. ohne Fotos
+let dataReady=false, pendingSave=false, idbFail=false, idbTimer=null, lsWarned=false;
+function dataDB(){ return new Promise((res,rej)=>{ const r=indexedDB.open('messwerk-data',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function idbGet(){ const db=await dataDB(); return new Promise((res,rej)=>{ const q=db.transaction('kv').objectStore('kv').get('state'); q.onsuccess=()=>res(q.result||null); q.onerror=()=>rej(q.error); }); }
+async function idbPut(js){ const db=await dataDB(); return new Promise((res,rej)=>{ const t=db.transaction('kv','readwrite'); t.objectStore('kv').put(js,'state'); t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); t.onabort=()=>rej(t.error); }); }
+const stripPhotos = o => JSON.parse(JSON.stringify(o, (k,v)=> typeof v==='string' && v.startsWith('data:') && v.length>4000 ? null : v));
 function save(){
   try{ stackSync(); }catch(_){}
-  try{localStorage.setItem('messwerk', JSON.stringify(S))}
-  catch(e){toast('⚠️ Speicher voll – bitte Fotos löschen oder Backup exportieren')}
+  if (!dataReady){ pendingSave=true; return; }
+  S.savedAt=Date.now(); const js=JSON.stringify(S);
+  clearTimeout(idbTimer); idbTimer=setTimeout(()=>{ idbPut(js).then(()=>{ idbFail=false; }).catch(()=>{ if(!idbFail) toast('⚠️ Speichern fehlgeschlagen – bitte Backup exportieren'); idbFail=true; }); }, 120);
+  try{ localStorage.setItem('messwerk', js); }
+  catch(e){ try{ const lite=stripPhotos(S); lite.lite=true; localStorage.setItem('messwerk', JSON.stringify(lite)); }catch(_){ try{ localStorage.removeItem('messwerk'); }catch(__){} } }
+}
+async function dataBoot(){
+  try{ navigator.storage?.persist?.(); }catch(_){}
+  let d=null; try{ const js=await idbGet(); d=js?JSON.parse(js):null; }catch(_){ idbFail=true; }
+  dataReady=true;
+  if (d && d.projects?.length && (!S || S.lite || (d.savedAt||0) >= (S.savedAt||0))){ S=d; imgCache={}; refreshAll(); }
+  else if (S?.lite && !d) toast('⚠️ Fotos konnten nicht geladen werden');
+  if (!d || pendingSave) save();
 }
 const P = () => S.projects.find(p=>p.id===S.current) || S.projects[0];
 
@@ -668,7 +685,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 n)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 p)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -1151,6 +1168,7 @@ function applyPanel(inp){
   if (/^dk/.test(k)){ if(k==='dkGap'||k==='dkOff'){ const v=parseFloat(String(inp.value).replace(',','.')); dockUI[k==='dkGap'?'gap':'off']=isNaN(v)?null:toM(v); } return; }
   if (histInp!==inp){ pushHist(); histInp=inp; }   // ein Rückgängig-Schritt pro bearbeitetem Feld
   const v=parseFloat(String(inp.value).replace(',','.')), num = isNaN(v)?null:toM(v);
+  if (k.startsWith('dT:')){ const D=doorsNear(s.el).find(x=>x.o.id===k.slice(3)); if (D && num!=null) placeAtDoor(s.el,D,D.side,num); save(); draw(); return; }
   switch(k){
     case 'label': if (s.type==='obj') s.el.name=inp.value; else s.el.label=inp.value; break;
     case 'objw': s.el.w=num; if ((isCeil(s.el) && s.el.lshape!=='rect') || lvlOf(s.el)==='wendel') s.el.d=num; break;
@@ -1199,7 +1217,7 @@ $('#skPanel').addEventListener('change', e=>{
   if (/^dk(I|To|J)$/.test(e.target.dataset.k||'')){ const k=e.target.dataset.k; dockUI[k==='dkI'?'i':k==='dkTo'?'to':'j']=e.target.value; dockUI.open=true; if(k==='dkTo') dockUI.j=null; renderPanel(); return; }
   if (e.target.dataset.k==='seg'){ applyScale(skSelected.el); save(); draw(); return; }
   if (/^(lcw|lcd|lch)$/.test(e.target.dataset.k||'')){ renderPanel(); return; }
-  if (/^d[wo][LRBF]$/.test(e.target.dataset.k||'')){ if (skSelected?.el) skSelected.el._dwOpen=true; renderPanel(); if (skSelected?.el) delete skSelected.el._dwOpen; return; }
+  if (/^(d[wo][LRBF]|dT:.*)$/.test(e.target.dataset.k||'')){ if (skSelected?.el) skSelected.el._dwOpen=true; renderPanel(); if (skSelected?.el) delete skSelected.el._dwOpen; return; }
   if (e.target.dataset.k==='value' && skSelected.type==='line'){ scaleLine(skSelected.el); save(); draw(); return; }
   if (e.target.dataset.k==='autoScale'){ const s=skSelected; pushHist(); s.el.autoScale=e.target.checked; if(s.el.autoScale) applyScale(s.el); save(); draw(); return; }
   if (/^ang\d+$/.test(e.target.dataset.k||'')){ applyScale(skSelected.el); save(); renderPanel(); draw(); return; }
@@ -1246,6 +1264,7 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='bauRound'){ pushHist(); if (e.target.dataset.v==='1') s.el.round=true; else delete s.el.round; save(); renderPanel(); draw(); return; }
   if (a==='bauFit'){ pushHist(); bauFit(s.el); save(); renderPanel(); draw(); toast(furnOf(s.el)==='stuetze'?'Stütze reicht jetzt bis '+fmt(s.el.h):'Balken-Unterkante jetzt auf '+fmt(s.el.z)); return; }
   if (a==='selId'){ const o=SK().els.find(x=>x.id===e.target.dataset.id); if(!o) return; skSelected={type:'obj',el:o}; renderPanel(); draw(); return; }
+  if (a==='atDoor'){ const D=doorsNear(s.el).find(x=>x.o.id===e.target.dataset.d); if(!D) return; pushHist(); const nin=inNormal(D.r,D.i), rt={x:nin.y, y:-nin.x}, sg=Math.sign(D.u.x*rt.x+D.u.y*rt.y)||1; placeAtDoor(s.el,D,+e.target.dataset.s*sg,0.10); save(); renderPanel(); draw(); toast('10 cm neben '+D.name+' gesetzt'); return; }
   if (a==='objPost'){ const o=SK().els.find(x=>x.id===e.target.dataset.id); if(!o) return; pushHist(); objToPost(s.el,o); save(); renderPanel(); draw(); toast('An „'+(o.name||'Objekt')+'“ ausgerichtet'); return; }
   if (a==='stackOn'){ const b=SK().els.find(x=>x.id===e.target.dataset.id); if(!b) return; pushHist(); s.el.on=b.id; s.el.z=(b.z||0)+(b.h||0); stackSnap(s.el,b); save(); renderPanel(); draw(); toast('Steht jetzt auf „'+(b.name||'Objekt')+'“ und wandert mit'); return; }
   if (a==='stackOff'){ pushHist(); delete s.el.on; delete s.el.onS; save(); renderPanel(); draw(); toast('Verbindung gelöst'); return; }
@@ -1588,6 +1607,16 @@ function postRow(el){ if (lvlOf(el) || isCeil(el) || ['stuetze','balken'].includ
   const wi=isWallItem(el), P=SK().els.filter(o=>o.type==='obj' && o!==el && (wi ? !isCeil(o) && lvlOf(o)!=='ebene' && !isWallItem(o) : ['stuetze','balken','treppe','wendel'].includes(furnOf(o))) && Math.min(...objCorners(o).map((A,i,q)=>distSeg(c,A,q[(i+1)%4]))) < 2*ppm);
   if (!P.length) return '';
   return `<div class="row" style="margin-top:4px"><span class="muted">${wi?'An Objekt:':'An Stütze/Balken/Treppe:'}</span>${P.map(o=>`<button class="b sm" data-a="objPost" data-id="${o.id}">${{balken:'➖',treppe:'🪜',wendel:'🌀',stuetze:'🪵'}[furnOf(o)]||'📦'} ${esc(o.name||'Objekt')} (${fmt(Math.hypot(o.pts[0].x-c.x,o.pts[0].y-c.y)/ppm)})</button>`).join('')}</div>`; }
+// Schalter/Steckdosen neben Türen: Lage entlang der Wand, gemessen bis Außenkante Zarge (ohne Zarge: Öffnungskante)
+function doorsNear(el){ if (!isWallItem(el)) return []; const r=objRoom(el); if(!r) return []; const ppm=roomPPM(r)||objPPM(el), W=objWalls(el), c=el.pts[0];
+  const doors=(r.openings||[]).filter(o=>o.type==='door'); return doors.map((o,k)=>{ if(!W.includes(o.i)) return null; const [a,b]=segPts(r,o.i), len=Math.hypot(b.x-a.x,b.y-a.y)||1, u={x:(b.x-a.x)/len,y:(b.y-a.y)/len};
+    const se=(c.x-a.x)*u.x+(c.y-a.y)*u.y, sd=o.t*len, oh=((o.w||0.9)/2+(zarge(o)?.b||0))*ppm, eh=(el.w||0.08)*ppm/2, side=se>=sd?1:-1, gap=(Math.abs(se-sd)-oh-eh)/ppm;
+    if (Math.abs(gap)>2) return null; return {o, r, i:o.i, a, u, len, sd, oh, eh, side, gap, ppm, name:'Tür '+(k+1)+(doors.length>1?'':'')}; }).filter(Boolean); }
+function placeAtDoor(el, D, side, gap){ const s=D.sd+side*(D.oh+D.eh+gap*D.ppm), nin=inNormal(D.r,D.i);
+  el.rot=((Math.atan2(-nin.x,nin.y)*180/Math.PI)%360+360)%360; el.pts=[{x:D.a.x+D.u.x*s+nin.x*(el.d||0.04)*D.ppm/2, y:D.a.y+D.u.y*s+nin.y*(el.d||0.04)*D.ppm/2}]; }
+function doorRow(el){ const L=doorsNear(el); if(!L.length) return '';
+  return `<div class="row" style="margin-top:4px"><span class="muted">An Türrahmen:</span>${L.map(D=>`<button class="b sm" data-a="atDoor" data-d="${D.o.id}" data-s="-1">◀ ${D.name}</button><button class="b sm" data-a="atDoor" data-d="${D.o.id}" data-s="1">${D.name} ▶</button>`).join('')}</div>
+    <p class="muted" style="margin:2px 0">Setzt es 10 cm neben den Türrahmen (Außenkante Zarge) – ◀ links bzw. ▶ rechts, vom Raum aus auf die Wand geschaut. Genauer Abstand: unten bei den Abständen.</p>`; }
 function lvlOver(el){ return lvlOf(el) ? null : SK().els.find(lv=>lvlOf(lv)==='ebene' && inPoly(el.pts[0], lvlPx(lv))); }
 function lvlEdgeRow(el){ const lv=lvlOver(el); if(!lv) return ''; const q=lvlPx(lv), tol=0.04*objPPM(el), oc=objCorners(el);
   const cur=q.map((A,i)=>{ const B=q[(i+1)%q.length]; return oc.some((C,k)=>{ const D=oc[(k+1)%4]; return distSeg(C,A,B)<tol && distSeg(D,A,B)<tol; }); });
@@ -1595,7 +1624,7 @@ function lvlEdgeRow(el){ const lv=lvlOver(el); if(!lv) return ''; const q=lvlPx(
     <p class="muted" style="margin:2px 0">Richtet das Objekt mit der Rückseite an einer Kante der Zwischendecke aus (${onLvl(el)?'oben auf der Fläche':'darunter'}). Die Kanten-Nummern siehst du, wenn du die Zwischendecke antippst.</p>`; }
 function wallRow(el){ const r=objRoom(el); if(!r) return ''; const cur=objWalls(el), st=['treppe','wendel'].includes(lvlOf(el));
   return `<div class="row" style="margin-top:4px"><span class="muted">An Wand:</span>${r.pts.map((_,i)=>`<button class="b sm${cur.includes(i)?' p':''}" data-a="objWall" data-i="${i}">Wand ${i+1}${r.vals[i]!=null?' ('+fmt(r.vals[i])+')':''}</button>`).join('')}${st&&lvlOf(el)==='treppe'?'<button class="b sm" data-a="stFlip">⇅ Laufrichtung umdrehen</button>':''}</div>
-    ${st?'':lvlEdgeRow(el)+postRow(el)}
+    ${st?'':lvlEdgeRow(el)+postRow(el)+doorRow(el)}
     <p class="muted" style="margin:2px 0">${st?'Die Treppe liegt mit einer Längsseite an der gewählten Wand (grün).':'Die Rückseite liegt an der gewählten Wand (grün).'} Entlang der Wand kannst du sie danach noch verschieben.</p>`; }
 
 // Abstände der Objekt-Außenkanten zu den Wänden (je Seite: Strahl von der Kantenmitte nach außen)
@@ -1639,6 +1668,7 @@ function objRayHit(el, c, dir){ const z0=el.z||0, z1=z0+(el.h||0), top=isCeil(el
   return best; }
 function distRow(el){ const D=objDists(el); if(!D.length) return '';
   return `<details class="dock"${el._dwOpen?' open':''}><summary>📏 Abstände zu Wänden und Objekten</summary>
+    ${doorsNear(el).map(T=>numField('Abstand zu '+T.name+' (Außenkante Rahmen)','dT:'+T.o.id,Math.round(T.gap*1000)/1000)).join('')}
     ${D.map(d=>numField('Abstand '+d.name+' (→ '+d.lbl+')', d.k, Math.round(d.m*1000)/1000)+(d.ob?numField('↳ '+d.name+' bis „'+esc(d.ob.obj.name||'Objekt')+'“', d.ob.k, Math.round(d.ob.m*1000)/1000):'')).join('')}
     <p class="muted" style="margin:2px 0">Wert eintragen → das Objekt rückt entsprechend. „vorne“ ist die dicke Kante in der Skizze. Die Maße werden in der Skizze angezeigt, solange das Objekt ausgewählt ist. Ein negativer Wert heißt: das Objekt ragt in die Wand.</p></details>`; }
 
@@ -3366,7 +3396,7 @@ $('#profDel').onclick = ()=>{ localStorage.removeItem('messwerk-bt'); renderBtPr
 $('#logCopy').onclick = ()=> navigator.clipboard.writeText($('#log').textContent).then(()=>toast('Log kopiert'),()=>toast('Kopieren nicht möglich'));
 $('#svcIn').value = localStorage.getItem('messwerk-svcs')||'';
 $('#svcSave').onclick = ()=>{ localStorage.setItem('messwerk-svcs', $('#svcIn').value.trim()); const n=customSvcs().length; toast(n? n+' UUID(s) gespeichert – jetzt neu verbinden' : 'Keine gültige UUID erkannt'); if(bt.dev?.gatt?.connected) bt.dev.gatt.disconnect(); };
-load(); refreshAll(); renderBtProfile();
+load(); refreshAll(); renderBtProfile(); dataBoot();
 </script>
 </body>
 </html>
