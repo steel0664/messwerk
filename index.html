@@ -195,7 +195,7 @@
       <button class="b sm" data-tool="obj">📦 Objekt</button>
       <button class="b sm" data-tool="text">🔤 Text</button>
       <button class="b sm act" data-tool="select">👆 Auswählen</button><button class="b sm" id="skLock" title="Nichts verschieben">🔓 Verschieben an</button>
-      <button class="b sm" id="skUndo">↶ Rückgängig</button>
+      <button class="b sm" id="skUndo">↶ Rückgängig</button><button class="b sm" id="skRedo">↷ Wiederholen</button>
       <button class="b sm" id="skPng">PNG-Export</button>
       <button class="b sm p" id="sk3d">🧊 3D-Ansicht</button>
     </div>
@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 c)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 d)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -255,7 +255,7 @@
 </div>
 <div id="wv" class="hidden">
   <div class="wvbar"><button class="b sm" id="wvPrev" title="Vorherige Wand">◀</button><b id="wvTitle">Wand</b><button class="b sm" id="wvNext" title="Nächste Wand">▶</button><span style="flex:1"></span>
-    <button class="b sm" id="wvUndo" title="Rückgängig">↶</button><button class="b sm p" id="wvClose">Schließen</button></div>
+    <button class="b sm" id="wvUndo" title="Rückgängig">↶</button><button class="b sm" id="wvRedo" title="Wiederholen">↷</button><button class="b sm p" id="wvClose">Schließen</button></div>
   <canvas id="wvc"></canvas>
   <div class="card" id="wvPanel"></div>
 </div>
@@ -667,7 +667,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 c)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 d)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -957,21 +957,25 @@ $('#zOut').onclick = ()=> zoomAt({x:cv.width/2,y:cv.height/2},1/1.3);
 $('#zFit').onclick = ()=>{ view=fitView(); updZoom(); draw(); };
 
 /* ---------- Rückgängig: Verlauf je Skizze ---------- */
-const hist={}; let histInp=null;
-function pushHist(){ const h=(hist[SK().id] ||= []); h.push(JSON.stringify(SK().els)); if(h.length>200) h.shift(); updUndo(); }
+const hist={}, fut={}; let histInp=null;
+function pushHist(){ const h=(hist[SK().id] ||= []); h.push(JSON.stringify(SK().els)); if(h.length>200) h.shift(); fut[SK().id]=[]; updUndo(); }
 function dropHist(){ hist[SK().id]?.pop(); updUndo(); }
-function undoStep(silent){
-  const h=hist[SK().id]; if(!h?.length){ if(!silent) toast('Nichts mehr rückgängig zu machen'); return false; }
+function undoStep(silent, redo){
+  const h=(redo?fut:hist)[SK().id]; if(!h?.length){ if(!silent) toast(redo?'Nichts zum Wiederholen':'Nichts mehr rückgängig zu machen'); return false; }
   const id=wallChain?.id;
+  if (!silent) ((redo?hist:fut)[SK().id] ||= []).push(JSON.stringify(SK().els));   // Gegenrichtung merken (nicht beim Abbrechen einer Geste)
   SK().els=JSON.parse(h.pop());
   wallChain = id ? (SK().els.find(x=>x.id===id && x.type==='poly' && !x.closed) || null) : null;
   skSelected=null; histInp=null; drag=null; save(); renderPanel(); draw(); updUndo();
   if (wv){ wv.sel=null; wvRender(); }
   return true;
 }
-function updUndo(){ const n=hist[SK()?.id]?.length||0; $('#skUndo').disabled=!n; $('#skUndo').style.opacity=n?1:.45; }
+function updUndo(){ const n=hist[SK()?.id]?.length||0, m=fut[SK()?.id]?.length||0;
+  [['#skUndo',n],['#wvUndo',n],['#skRedo',m],['#wvRedo',m]].forEach(([q,k])=>{ const b=$(q); if(b){ b.disabled=!k; b.style.opacity=k?1:.45; } }); }
 $('#skUndo').onclick = ()=> undoStep();
-document.addEventListener('keydown', e=>{ if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && activeTab==='sketch' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ e.preventDefault(); undoStep(); } });
+$('#skRedo').onclick = ()=> undoStep(false, true);
+document.addEventListener('keydown', e=>{ if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && activeTab==='sketch' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ e.preventDefault(); undoStep(false, e.shiftKey); }
+  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='y' && activeTab==='sketch' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ e.preventDefault(); undoStep(false, true); } });
 
 function hitTest(p){
   const R=12*scale(), els=SK().els;
@@ -3110,6 +3114,7 @@ function wvHandleMeasurement(m){
 }
 $('#wvClose').onclick = ()=>closeWall();
 $('#wvUndo').onclick = ()=> undoStep();
+$('#wvRedo').onclick = ()=> undoStep(false, true);
 const wvStep = d => { const el=wvEl(); if(!el) return; const n=wallSegs(el); wv.i=(wv.i+d+n)%n; wv.sel=null; wvRender(); };
 $('#wvPrev').onclick = ()=>wvStep(-1);
 $('#wvNext').onclick = ()=>wvStep(1);
