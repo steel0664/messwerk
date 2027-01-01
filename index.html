@@ -977,7 +977,7 @@ function hitTest(p){
     else if (el.type==='line'){ if(distSeg(p,el.pts[0],el.pts[1])<R) return {type:'line',el}; }
     else if (el.type==='poly'){ const n=el.pts.length, segs=el.closed?n:n-1; for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i); if(distSeg(p,a,b)<R) return {type:'seg',el,i}; } }
   }
-  for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='obj' && inPoly(p,objCorners(el))) return {type:'obj',el}; }
+  for (const pass of [0,1]) for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='obj' && (lvlOf(el)==='ebene')===!!pass && inPoly(p,objCorners(el))) return {type:'obj',el}; }
   for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='poly' && el.closed && inPoly(p,el.pts)) return {type:'room',el}; }
   return null;
 }
@@ -1005,11 +1005,13 @@ function renderPanel(focusFirst){
   if(!s){ box.innerHTML=''; box.classList.add('hidden'); return; }
   box.classList.remove('hidden');
   let h='';
-  if (s.type==='obj') h=`<b>📦 Objekt</b>
+  if (s.type==='obj' && lvlOf(s.el)) h=lvlPanel(s.el);
+  else if (s.type==='obj') h=`<b>📦 Objekt</b>
       <label class="pf"><span>Name</span><input data-k="label" list="objNames" value="${esc(s.el.name||'')}"></label>
       <datalist id="objNames">${['Schrank','Bett','Sofa','Tisch','Kommode','Regal','Küchenzeile','Heizkörper','Badewanne','Dusche','WC','Waschbecken','Kamin','Treppe','Säule'].map(n=>`<option value="${n}">`).join('')}</datalist>
       <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>!t.furn).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
-      <details class="dock"><summary>🛋️ Möbel mit 3D-Modell</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.furn).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
+      <details class="dock"><summary>🛋️ Möbel mit 3D-Modell</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.furn&&!t.lvl).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
+      <details class="dock"><summary>🪜 Zwischendecke &amp; Treppe</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.lvl).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
       ${isCeil(s.el)?'':`<label class="pf"><span>3D-Form</span><select data-k="model"><option value="">automatisch (${furnOf({...s.el,model:''})?FURN_NAMES[furnOf({...s.el,model:''})]:'Kasten'})</option><option value="box" ${s.el.model==='box'?'selected':''}>Kasten (mit Fotos je Seite)</option>${s.el.glb?`<option value="glb" ${s.el.model==='glb'?'selected':''}>🧊 3D-Datei</option>`:''}${Object.entries(FURN_NAMES).map(([k,n])=>`<option value="${k}" ${s.el.model===k?'selected':''}>${n}</option>`).join('')}</select></label>
         <div class="surf"><b>🧊 3D-Datei</b>${s.el.glb?`<span class="muted">${esc(s.el.glb.name||'Modell')}</span>`:''}<button class="b sm" data-a="glbPick">📂 ${s.el.glb?'Andere Datei':'GLB-Datei wählen'}</button>
           ${s.el.glb?'<button class="b sm" data-a="glbRot">↻ Modell 90° drehen</button><button class="b sm" data-a="glbSize">📏 Originalmaße</button><button class="b sm d" data-a="glbDel">✕</button>':''}
@@ -1022,7 +1024,8 @@ function renderPanel(focusFirst){
           +numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
           +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`
         : numField('Breite','objw',s.el.w)+numField('Tiefe','objd',s.el.d)+numField('Höhe','objh',s.el.h)+numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)
-          +'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button></div>'}
+          +'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button>'
+          +(()=>{ const lv=levelUnder(s.el); if(!lv) return ''; const t=lvlTop(lv); return Math.abs((s.el.z||0)-t)<0.01 ? '<button class="b sm" data-a="onLevel" data-v="0">⬇ Auf den Boden</button>' : `<button class="b sm p" data-a="onLevel" data-v="1">⬆ Auf die Zwischendecke (${fmt(t)})</button>`; })()+'</div>'}
       ${isCeil(s.el)?'':`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
       ${surfRow('Vorne','front',s.el.surf?.front,'Jede Seite des Möbels fotografieren und im Ausschnitt die 4 Ecken auf die Ecken dieser Seite setzen – erscheint in der 3D-Ansicht. Seiten ohne Foto bekommen die Farbe aus dem Vorderseiten-Foto.',true)}
       <details class="dock"${['back','left','right','top'].some(k=>s.el.surf?.[k])?' open':''}><summary>📷 Weitere Seiten (hinten, links, rechts, oben)</summary>
@@ -1053,6 +1056,7 @@ function renderPanel(focusFirst){
       ${SK().bg?'':`<label class="pf chk"><input type="checkbox" data-k="rightAngles" ${rightOn(s.el)?'checked':''}><span>Ecken rechtwinklig (90°), außer selbst eingetragene Winkel</span></label>`}
       ${SK().bg?'':`<label class="pf chk"><input type="checkbox" data-k="autoScale" ${s.el.autoScale!==false?'checked':''}><span>Maßstäblich (Form an die Messwerte anpassen)</span></label>`}
       <p class="muted" style="margin:4px 0">${r.missing.length?'Fehlt noch: '+r.missing.join(', '):'✅ Alle Maße vorhanden – Auswertung unten.'}</p>
+      ${s.el.closed?'<div class="row" style="margin-top:4px"><button class="b sm" data-a="addLevel">🪜 + Zwischendecke mit Treppe</button></div>':''}
       ${dockPanel(s.el)}`;
   }
   else if (s.type==='open'){
@@ -1084,7 +1088,7 @@ function applyPanel(inp){
   const v=parseFloat(String(inp.value).replace(',','.')), num = isNaN(v)?null:toM(v);
   switch(k){
     case 'label': if (s.type==='obj') s.el.name=inp.value; else s.el.label=inp.value; break;
-    case 'objw': s.el.w=num; if (isCeil(s.el) && s.el.lshape!=='rect') s.el.d=num; break;
+    case 'objw': s.el.w=num; if ((isCeil(s.el) && s.el.lshape!=='rect') || lvlOf(s.el)==='wendel') s.el.d=num; break;
     case 'hang': s.el.hang=num||0; break;
     case 'objd': s.el.d=num; break;
     case 'objh': s.el.h=num; break;
@@ -1110,6 +1114,7 @@ function applyPanel(inp){
   }
   save(); draw();
   if (s.o?.bank){ const t=$('#skPanel .binfo'); if (t) t.innerHTML=bankInfo(s.o); }
+  if (lvlOf(s.el) && /^obj/.test(k)){ const t=$('#skPanel .lvinfo'); if (t) t.innerHTML=lvlInfo(s.el); }
   if (s.o?.zarge && /^(zb|zt|ow|oh)$/.test(k)){ const t=$('#skPanel .zinfo'); if (t){ const z=zarge(s.o); t.innerHTML=`Zargen-Außenmaß: <b>${fmt((s.o.w||0)+2*z.b)} × ${fmt((s.o.h||0)+z.b)}</b> · lichter Durchgang ${fmt(s.o.w)} × ${fmt(s.o.h)}`; } }
 }
 $('#skPanel').addEventListener('focusin', e=>{ if(e.target.type==='number' && !e.target.dataset.deg) markFocus(e.target); });
@@ -1140,13 +1145,33 @@ $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
+  if (a==='rail'){ pushHist(); const k=e.target.dataset.s; (s.el.rail ||= {})[k]=!s.el.rail[k]; save(); renderPanel(); draw(); return; }
+  if (a==='posts'){ pushHist(); s.el.posts = s.el.posts===false; save(); renderPanel(); draw(); return; }
+  if (a==='onLevel'){ pushHist(); const lv=levelUnder(s.el); s.el.z = e.target.dataset.v==='1'&&lv ? lvlTop(lv) : 0; save(); renderPanel(); draw(); return; }
+  if (a==='stFit'){ const lv=nearestLevel(s.el); if(!lv) return; pushHist(); stFit(s.el,lv); stairAttach(s.el,lv); save(); renderPanel(); draw(); toast('Höhe '+fmt(s.el.h)+' übernommen und angelegt'); return; }
+  if (a==='addStair'){ pushHist(); const kind=e.target.dataset.v, T=OBJ_TPL[kind==='wendel'?'wend':'trep'];
+    const st={id:uid(), type:'obj', pts:[{...s.el.pts[0]}], name:T.name, w:T.w, d:T.d, h:T.h, rot:0, model:kind};
+    stFit(st,s.el); stairAttach(st,s.el); SK().els.push(st); skSelected={type:'obj',el:st}; save(); renderPanel(true); draw(); toast(T.name+' angelegt – mit dem Finger verschieben oder drehen'); return; }
+  if (a==='addLevel'){ pushHist(); const r=s.el, n=r.pts.length, c={x:r.pts.reduce((a,q)=>a+q.x,0)/n, y:r.pts.reduce((a,q)=>a+q.y,0)/n}, T=OBJ_TPL.ebene;
+    // an die längste Wand stellen
+    let bi=0, bl=0; for (let i=0;i<n;i++){ const [p1,p2]=segPts(r,i), l=Math.hypot(p2.x-p1.x,p2.y-p1.y); if (l>bl){ bl=l; bi=i; } }
+    const [p1,p2]=segPts(r,bi), nin=inNormal(r,bi), ppm=roomPPM(r)||SK().ppm||60, m={x:(p1.x+p2.x)/2+nin.x*T.d/2*ppm, y:(p1.y+p2.y)/2+nin.y*T.d/2*ppm};
+    const lv={id:uid(), type:'obj', pts:[m], name:T.name, w:T.w, d:T.d, h:T.h, z:T.z, rot:0, model:'ebene', rail:{front:true}};
+    SK().els.push(lv); objToWall(lv,true);
+    const st={id:uid(), type:'obj', pts:[{...c}], name:'Treppe', w:0.8, d:3, h:2.4, rot:0, model:'treppe'}; stFit(st,lv); stairAttach(st,lv); SK().els.push(st);
+    skSelected={type:'obj',el:lv}; save(); renderPanel(true); draw();
+    const up=ceilAt(c)-lvlTop(lv); toast(up<2 ? `Zwischendecke angelegt – oben nur ${fmt(up)} Kopfhöhe: Raumhöhe eintragen oder Unterkante ändern` : 'Zwischendecke mit Treppe angelegt'); return; }
   if (a==='glbPick'){ glbTarget=s.el.id; $('#glbFile').click(); return; }
   if (a==='glbRot'){ pushHist(); s.el.glbRot=((s.el.glbRot||0)+90)%360; [s.el.w,s.el.d]=[s.el.d,s.el.w]; save(); renderPanel(); draw(); if (v3?.run) build3D(); return; }
   if (a==='glbSize'){ glbSize(s.el.glb.id, s.el.glbRot).then(sz=>{ if(!sz) return; pushHist(); Object.assign(s.el,sz); save(); renderPanel(); draw(); toast('Maße aus dem Modell übernommen'); }); return; }
   if (a==='glbDel'){ pushHist(); const id=s.el.glb?.id; delete s.el.glb; delete s.el.glbRot; if (s.el.model==='glb') delete s.el.model; save(); renderPanel(); draw(); glbGC(id); return; }
   if (a==='lshape'){ pushHist(); if (e.target.dataset.v==='rect'){ s.el.lshape='rect'; if (Math.abs((s.el.w||0)-(s.el.d||0))<1e-6){ s.el.w=r2((s.el.w||0.3)*2); } } else { delete s.el.lshape; s.el.d=s.el.w; s.el.rot=0; } save(); renderPanel(); draw(); return; }
   if (a==='tpl'){ const t=OBJ_TPL[e.target.dataset.t]; pushHist(); Object.assign(s.el,{name:t.name,w:t.w,d:t.d,h:t.h});
-    if (t.furn){ delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=0; s.el.model=t.furn; if (t.wall) objToWall(s.el,true); save(); renderPanel(); draw(); return; }
+    if (t.furn){ delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=t.z||0; s.el.model=t.furn;
+      if (t.furn==='ebene') s.el.rail ||= {front:true};
+      if (t.furn==='treppe'||t.furn==='wendel'){ const lv=nearestLevel(s.el); if (lv){ stFit(s.el,lv); stairAttach(s.el,lv); toast('Treppe an die Zwischendecke angelegt'); } }
+      else if (t.wall) objToWall(s.el,true);
+      save(); renderPanel(); draw(); return; }
     delete s.el.model;
     if (t.ceil){ Object.assign(s.el,{mount:'ceil', lamp:t.lamp, hang:t.hang, rot:0}); delete s.el.z; }
     else { delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=t.z; objToWall(s.el,true); }
@@ -1198,14 +1223,71 @@ const OBJ_TPL = {
   wan:   {ic:'🛁', name:'Badewanne',   w:1.70, d:0.75, h:0.58, furn:'wanne', wall:true},
   du:    {ic:'🚿', name:'Dusche',      w:0.90, d:0.90, h:2.00, furn:'dusche', wall:true},
   pfl:   {ic:'🪴', name:'Pflanze',     w:0.45, d:0.45, h:1.20, furn:'pflanze'},
+  // Zwischendecke und Treppen
+  ebene: {ic:'🟫', name:'Zwischendecke', w:3.00, d:2.00, h:0.20, z:2.20, furn:'ebene', lvl:true, wall:true},
+  trep:  {ic:'🪜', name:'Treppe',        w:0.80, d:3.40, h:2.40, furn:'treppe', lvl:true},
+  wend:  {ic:'🌀', name:'Wendeltreppe',  w:1.60, d:1.60, h:2.40, furn:'wendel', lvl:true},
 };
 // 3D-Form eines Objekts: ausdrücklich gewählt, sonst aus dem Namen erraten (mit Seitenfotos bleibt es ein Kasten)
-const FURN_NAMES={sofa:'Sofa',bett:'Bett',tisch:'Tisch',stuhl:'Stuhl',schrank:'Schrank',kommode:'Kommode',regal:'Regal',kueche:'Küchenzeile',wc:'WC',waschbecken:'Waschbecken',wanne:'Badewanne',dusche:'Dusche',heizung:'Heizkörper',pflanze:'Pflanze'};
+const FURN_NAMES={ebene:'Zwischendecke / Galerie',treppe:'Treppe (gerade)',wendel:'Wendeltreppe',sofa:'Sofa',bett:'Bett',tisch:'Tisch',stuhl:'Stuhl',schrank:'Schrank',kommode:'Kommode',regal:'Regal',kueche:'Küchenzeile',wc:'WC',waschbecken:'Waschbecken',wanne:'Badewanne',dusche:'Dusche',heizung:'Heizkörper',pflanze:'Pflanze'};
 function furnOf(el){
   if (el.model==='box') return null; if (el.model) return el.model;
   if (['front','back','left','right','top'].some(k=>el.surf?.[k])) return null;
-  const n=(el.name||'').toLowerCase(), m=[['sofa','sofa'],['couch','sofa'],['bett','bett'],['stuhl','stuhl'],['sessel','sofa'],['tisch','tisch'],['kommode','kommode'],['regal','regal'],['küche','kueche'],['kueche','kueche'],['schrank','schrank'],['wc','wc'],['toilette','wc'],['waschbecken','waschbecken'],['waschtisch','waschbecken'],['wanne','wanne'],['dusche','dusche'],['heizkörper','heizung'],['heizung','heizung'],['pflanze','pflanze']];
+  const n=(el.name||'').toLowerCase(), m=[['wendel','wendel'],['treppe','treppe'],['zwischendecke','ebene'],['galerie','ebene'],['hochebene','ebene'],['empore','ebene'],['sofa','sofa'],['couch','sofa'],['bett','bett'],['stuhl','stuhl'],['sessel','sofa'],['tisch','tisch'],['kommode','kommode'],['regal','regal'],['küche','kueche'],['kueche','kueche'],['schrank','schrank'],['wc','wc'],['toilette','wc'],['waschbecken','waschbecken'],['waschtisch','waschbecken'],['wanne','wanne'],['dusche','dusche'],['heizkörper','heizung'],['heizung','heizung'],['pflanze','pflanze']];
   return (m.find(([k])=>n.includes(k))||[])[1]||null;
+}
+/* ---------- Zwischendecke (zweite Ebene) und Treppen ---------- */
+const LVL=['ebene','treppe','wendel'];
+const lvlOf = el => el?.type==='obj' && !isCeil(el) && LVL.includes(furnOf(el)) ? furnOf(el) : null;
+const lvlTop = e => (e.z||0)+(e.h??0.2);
+const levelsAll = ex => SK().els.filter(e=>e!==ex && lvlOf(e)==='ebene');
+function nearestLevel(el){ const L=levelsAll(el); if(!L.length) return null; const c=el.pts[0], dd=e=>Math.hypot(e.pts[0].x-c.x,e.pts[0].y-c.y); return L.reduce((a,b)=>dd(b)<dd(a)?b:a); }
+function levelUnder(el){ return levelsAll(el).find(lv=>inPoly(el.pts[0],objCorners(lv))); }
+function stairSteps(el){ const H=el.h||2.4, wd=lvlOf(el)==='wendel', n=Math.max(wd?3:2,Math.round(H/(wd?0.19:0.18))); return {n, rise:H/n, go: wd?null:(el.d||3)/n}; }
+function stFit(st, lv){ st.h=Math.round(lvlTop(lv)*100)/100; if (lvlOf(st)!=='wendel'){ const n=Math.max(2,Math.round(st.h/0.18)); st.d=Math.round(n*0.26*100)/100; } }
+function stairPlace(st, lv, side){
+  const ppm=objPPM(lv), a=(lv.rot||0)*Math.PI/180, co=Math.cos(a), si=Math.sin(a), wd=lvlOf(st)==='wendel', r=(st.w||1.6)/2, c=lv.pts[0];
+  let x, y; if (side && !wd){ x=lv.w/2+st.d/2; y=-lv.d/2+st.w/2; st.rot=((lv.rot||0)-90+360)%360; }   // seitlich, an der Wand entlang
+  else { x=wd ? lv.w/2-0.45*r-0.05 : lv.w/2-st.w/2; y=wd ? lv.d/2+r/2 : lv.d/2+st.d/2; st.rot=lv.rot||0; }   // vor der Vorderkante
+  x*=ppm; y*=ppm; st.z=0; st.pts=[{x:c.x+x*co-y*si, y:c.y+x*si+y*co}];
+}
+function fitsRoom(el, ref){ const r=SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(ref.pts[0],x.pts)); if(!r) return true; const c=el.pts[0];
+  return objCorners(el).every(q=>inPoly({x:c.x+(q.x-c.x)*0.97, y:c.y+(q.y-c.y)*0.97}, r.pts)); }
+function stairAttach(st, lv){   // Treppe oben an die Zwischendecke: vorne rechts, sonst seitlich an der Wand entlang (wenn sie sonst aus dem Raum ragt)
+  stairPlace(st, lv, false); if (fitsRoom(st,lv)) return;
+  stairPlace(st, lv, true); if (fitsRoom(st,lv)) return;
+  stairPlace(st, lv, false);
+}
+const rotY=(x,z,a)=>({x:x*Math.cos(a)+z*Math.sin(a), z:-x*Math.sin(a)+z*Math.cos(a)});
+// oberer Austritt einer Treppe (lokal, Meter) und seine Breite
+const stairExit = (kind,w,d) => kind==='wendel' ? {x:0.433*w/2, z:-w/4, b:0.866*w/2} : {x:0, z:-d/2, b:w};
+const cmTxt = v => Math.round(v*100)+' cm';
+function lvlInfo(el){
+  if (lvlOf(el)==='ebene'){ const top=lvlTop(el), up=ceilAt(el.pts[0])-top;
+    return `Boden oben auf <b>${fmt(top)}</b> · Kopfhöhe oben <b>${fmt(up)}</b>${up<2?' ⚠️ wenig – Raumhöhe prüfen':''} · Fläche <b>${fmt((el.w||0)*(el.d||0),'area')}</b>`; }
+  const {n,rise,go}=stairSteps(el);
+  return `${n} Stufen · Steigung <b>${cmTxt(rise)}</b>${go?` · Auftritt <b>${cmTxt(go)}</b>`:''}${rise>0.21||(go&&go<0.21)?' ⚠️ sehr steil':''}`;
+}
+function lvlPanel(el){
+  const m=lvlOf(el), tpl=Object.entries(OBJ_TPL).filter(([k,t])=>t.lvl).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('');
+  const rot=`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>`;
+  const col=`<label class="pf"><span>Farbe (Holz/Belag)</span><input type="color" data-k="ocol" value="${el.color||(m==='ebene'?'#c8ad86':'#b08a5a')}" style="height:34px"></label>`;
+  const head=`<label class="pf"><span>Name</span><input data-k="label" value="${esc(el.name||'')}"></label><div class="row tpl" style="margin:4px 0">${tpl}</div>`;
+  if (m==='ebene'){ const R=el.rail||{}, sb=(k,t)=>`<button class="b sm${R[k]?' p':''}" data-a="rail" data-s="${k}">${t}</button>`;
+    return `<b>🟫 Zwischendecke / Galerie</b>${head}
+      ${numField('Breite','objw',el.w)}${numField('Tiefe','objd',el.d)}${numField('Höhe Unterkante (Kopfhöhe darunter)','objz',el.z||0)}${numField('Deckenstärke','objh',el.h)}
+      <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
+      <div class="row" style="margin-top:4px"><span class="muted">Geländer:</span>${sb('front','vorne')}${sb('left','links')}${sb('right','rechts')}${sb('back','hinten')}</div>
+      <div class="row" style="margin-top:4px"><button class="b sm${el.posts!==false?' p':''}" data-a="posts">Stützen vorne</button><button class="b sm" data-a="toWall">🧲 An nächste Wand</button><button class="b sm p" data-a="addStair" data-v="treppe">🪜 + Treppe</button><button class="b sm" data-a="addStair" data-v="wendel">🌀 + Wendeltreppe</button></div>
+      <p class="muted" style="margin:2px 0">Die dicke Kante ist vorne. An der Stelle, wo eine Treppe oben ankommt, lässt das Geländer automatisch eine Lücke. Möbel oben: Möbel auf die Fläche ziehen und „⬆ Auf die Zwischendecke“ tippen.</p>
+      ${col}${rot}`; }
+  const lv=nearestLevel(el);
+  return `<b>${m==='wendel'?'🌀 Wendeltreppe':'🪜 Treppe'}</b>${head}
+    ${m==='wendel'?numField('Durchmesser','objw',el.w):numField('Breite','objw',el.w)+numField('Lauflänge (waagerecht)','objd',el.d)}${numField('Höhe (Boden bis oben)','objh',el.h)}
+    <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
+    ${lv?`<div class="row" style="margin-top:4px"><button class="b sm p" data-a="stFit">🔗 An Zwischendecke anpassen &amp; anlegen</button></div>`:''}
+    <p class="muted" style="margin:2px 0">${m==='wendel'?'Der Pfeil zeigt die Laufrichtung nach oben.':'Die dicke Kante ist der Antritt (unten), der Pfeil zeigt nach oben.'}</p>
+    ${col}${rot}`;
 }
 // Deckenhöhe an einem Punkt der Skizze (bei Höhen je Ecke gewichtet nach Abstand zu den Ecken)
 function ceilAt(p){
@@ -1586,6 +1668,7 @@ function drawObj(el,sc,tf=1){
     ctx.beginPath(); ctx.arc(c.x,c.y,r,0,7); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
     const k=r*0.7; ctx.beginPath(); ctx.moveTo(c.x-k,c.y-k); ctx.lineTo(c.x+k,c.y+k); ctx.moveTo(c.x+k,c.y-k); ctx.lineTo(c.x-k,c.y+k); ctx.stroke(); ctx.restore();
     label(c.x, c.y+r+10*sc*tf, el.name||'Leuchte', col, sc*0.7*tf); return; }
+  if (lvlOf(el)) return drawLvl(el,sc,tf);
   const q=objCorners(el), sel=skSelected?.el===el, col=sel?'#e67e22':'#6c4f8f';
   ctx.beginPath(); q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath();
   ctx.fillStyle=sel?'rgba(230,126,34,.18)':'rgba(108,79,143,.16)'; ctx.fill(); ctx.strokeStyle=col; ctx.lineWidth=2*sc; ctx.stroke();
@@ -1598,6 +1681,40 @@ function drawObj(el,sc,tf=1){
     label(x, y, (el.name||'Objekt')+(el.z?' ↑'+f(el.z):'')+(el.surf?.front?' 📷':''), col, sc*0.65*tf); return; }
   label(el.pts[0].x, el.pts[0].y-11*sc*tf, (el.name||'Objekt')+(el.surf?.front?' 📷':''), col, sc*0.8*tf);
   label(el.pts[0].x, el.pts[0].y+11*sc*tf, f(el.w)+'×'+f(el.d)+(el.h!=null?' · H '+f(el.h):'')+(el.z?' · ↑'+f(el.z):''), col, sc*0.7*tf);
+}
+function drawLvl(el,sc,tf){   // Zwischendecke: gestrichelt + schraffiert; Treppe: Stufen + Pfeil
+  const m=lvlOf(el), q=objCorners(el), sel=skSelected?.el===el, col=sel?'#e67e22':(m==='ebene'?'#2e6da4':'#8a5a2b'), c=el.pts[0];
+  const ppm=objPPM(el), a=(el.rot||0)*Math.PI/180, co=Math.cos(a), si=Math.sin(a), L=(x,y)=>({x:c.x+(x*co-y*si)*ppm, y:c.y+(x*si+y*co)*ppm});
+  const f=v=>v==null?'?':(v*UNITS[S.unit].f).toLocaleString('de-DE',{maximumFractionDigits:UNITS[S.unit].d});
+  const line=(A,B)=>{ ctx.beginPath(); ctx.moveTo(A.x,A.y); ctx.lineTo(B.x,B.y); ctx.stroke(); };
+  const arrow=(A,B)=>{ line(A,B); const an=Math.atan2(B.y-A.y,B.x-A.x), k=9*sc; ctx.beginPath(); ctx.moveTo(B.x,B.y); ctx.lineTo(B.x-k*Math.cos(an-0.45),B.y-k*Math.sin(an-0.45)); ctx.lineTo(B.x-k*Math.cos(an+0.45),B.y-k*Math.sin(an+0.45)); ctx.closePath(); ctx.fill(); };
+  ctx.save(); ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=2*sc;
+  const w=el.w||1, d=el.d||1;
+  if (m==='ebene'){
+    ctx.beginPath(); q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath();
+    ctx.fillStyle=sel?'rgba(230,126,34,.12)':'rgba(46,109,164,.08)'; ctx.fill(); ctx.setLineDash([9*sc,5*sc]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.save(); ctx.clip(); ctx.globalAlpha=.3; ctx.lineWidth=1*sc; const xs=q.map(p=>p.x), ys=q.map(p=>p.y), x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys), st=14*sc;
+    for (let t=x0-(y1-y0); t<x1; t+=st) line({x:t,y:y1},{x:t+(y1-y0),y:y0}); ctx.restore();
+    ctx.lineWidth=4*sc; const sides={back:[0,1],right:[1,2],front:[2,3],left:[3,0]};
+    Object.entries(sides).forEach(([k,[i,j]])=>{ if (el.rail?.[k]) line(q[i],q[j]); });
+    ctx.restore();
+    label(c.x, c.y-11*sc*tf, (el.name||'Zwischendecke')+' · oben ↑'+f(lvlTop(el)), col, sc*0.8*tf);
+    label(c.x, c.y+11*sc*tf, f(w)+'×'+f(d)+' · '+fmt(w*d,'area'), col, sc*0.7*tf); return; }
+  const {n}=stairSteps(el);
+  ctx.fillStyle=sel?'rgba(230,126,34,.14)':'rgba(138,90,43,.12)';
+  if (m==='wendel'){ const r=w/2, th0=4*Math.PI/3, tot=4*Math.PI/3, dl=tot/n, P2=(rr,t)=>L(rr*Math.sin(t), rr*Math.cos(t));
+    ctx.beginPath(); ctx.arc(c.x,c.y,r*ppm,0,7); ctx.fill(); ctx.stroke(); ctx.lineWidth=1.2*sc;
+    for (let i=0;i<=n;i++) line(P2(0.05,th0+dl*i), P2(r,th0+dl*i));
+    ctx.beginPath(); ctx.arc(c.x,c.y,0.06*ppm,0,7); ctx.stroke();
+    ctx.lineWidth=1.6*sc; const pts=[]; for (let k=0;k<=24;k++) pts.push(P2(r*0.62, th0+dl*0.5+(tot-dl)*k/24));
+    ctx.beginPath(); pts.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.stroke(); arrow(pts[22],pts[24]);
+    ctx.restore(); label(c.x, c.y+r*ppm+11*sc*tf, (el.name||'Wendeltreppe')+' · '+n+' Stufen ↑'+f(el.h), col, sc*0.7*tf); return; }
+  ctx.beginPath(); q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.lineWidth=1.2*sc; for (let i=1;i<n;i++){ const y=d/2-d*i/n; line(L(-w/2,y),L(w/2,y)); }
+  ctx.lineWidth=4*sc; line(q[3],q[2]); ctx.lineWidth=1.8*sc; arrow(L(0,d/2-d*0.5/n), L(0,-d/2+0.08));
+  ctx.restore();
+  const lb=L(w/2+0.15,0), horiz=Math.abs(Math.cos(a))>0.7;
+  label(horiz?c.x:lb.x, horiz?Math.max(...q.map(p=>p.y))+11*sc*tf:lb.y, (el.name||'Treppe')+' · '+n+' Stufen ↑'+f(el.h), col, sc*0.7*tf);
 }
 function drawRoom(el,sc,tf=1){
   const n=el.pts.length, segs=el.closed?n:n-1, ppm=roomPPM(el), roomSel=skSelected?.el===el && skSelected.type==='room';
@@ -2211,6 +2328,9 @@ function build3D(){
     if (nLight<8){ nLight++; const pl=new THREE.PointLight(0xffe2b0, v3.night?6:1.5, 0, 2); pl.position.set(0,y0-0.05,0); pl.userData.lamp=1; lg.add(pl); }
     lg.userData.glow=glow; g.add(lg);
   });
+  v3.lvls=[]; v3.stairs=[];
+  const stairsW=SK().els.filter(e=>['treppe','wendel'].includes(lvlOf(e))).map(st=>{ const c=P(st.pts[0]), ry=-(st.rot||0)*Math.PI/180, k=lvlOf(st), w=st.w||0.8, d=k==='wendel'?w:(st.d||3);
+    const S2={kind:k, cx:c.x, cz:c.z, ry, w, d, h:st.h||2.4, n:stairSteps(st).n}; v3.stairs.push(S2); return S2; });
   SK().els.filter(e=>e.type==='obj'&&!isCeil(e)).forEach((el,i)=>{
     const ppm0=objPPM(el), mm=1/ppm0*(ppm0/ppm);   // Objektmaße in Metern, Position im gemeinsamen Maßstab
     const w=el.w||0.5, d=el.d||0.5, h=el.h||0.8, c=P(el.pts[0]);
@@ -2229,7 +2349,13 @@ function build3D(){
         glbScene(el.glb.id).then(()=>{ if (v3?.run) build3D(); }).catch(()=>{}); }
       return; }
     if (fm==='glb') return;
-    if (fm){ const grp=furnModel(THREE, fm, w, d, h, el.color || (fts[4]?.avg) || null); grp.position.set(c.x, el.z||0, c.z); grp.rotation.y=-(el.rot||0)*Math.PI/180; g.add(grp); return; }
+    let lo=null;
+    if (fm==='ebene'){ const ry=-(el.rot||0)*Math.PI/180, top=(el.z||0)+h, gaps={front:[],back:[],left:[],right:[]};
+      stairsW.forEach(S2=>{ if (Math.abs(S2.h-top)>0.3) return; const ex=stairExit(S2.kind,S2.w,S2.d), wp=rotY(ex.x,ex.z,S2.ry), l=rotY(S2.cx+wp.x-c.x, S2.cz+wp.z-c.z, -ry), nr=(v,t)=>Math.abs(v-t)<0.3;
+        if (nr(l.z,d/2) && Math.abs(l.x)<w/2+0.3) gaps.front.push([l.x-ex.b/2,l.x+ex.b/2]); if (nr(l.z,-d/2) && Math.abs(l.x)<w/2+0.3) gaps.back.push([l.x-ex.b/2,l.x+ex.b/2]);
+        if (nr(l.x,w/2) && Math.abs(l.z)<d/2+0.3) gaps.right.push([l.z-ex.b/2,l.z+ex.b/2]); if (nr(l.x,-w/2) && Math.abs(l.z)<d/2+0.3) gaps.left.push([l.z-ex.b/2,l.z+ex.b/2]); });
+      lo={rail:el.rail||{}, posts:el.posts!==false, z:el.z||0, gaps}; v3.lvls.push({cx:c.x, cz:c.z, ry, w, d, top}); }
+    if (fm){ const grp=furnModel(THREE, fm, w, d, h, el.color || (fts[4]?.avg) || null, lo); grp.position.set(c.x, el.z||0, c.z); grp.rotation.y=-(el.rot||0)*Math.PI/180; g.add(grp); return; }
     const om=new THREE.Mesh(bg,omat);
     om.position.set(c.x,0,c.z); om.rotation.y=-(el.rot||0)*Math.PI/180; g.add(om);
     const ed=new THREE.LineSegments(new THREE.EdgesGeometry(bg),mat.edge); ed.position.copy(om.position); ed.rotation.copy(om.rotation); g.add(ed);
@@ -2274,10 +2400,10 @@ $('#glbFile').onchange=async e=>{
   } catch(err){ toast('⚠️ Modell nicht lesbar'+(String(err?.message||'').includes('DRACO')?' (komprimiert – bitte ohne Draco-Kompression exportieren)':'')); }
 };
 /* ---------- Möbel als 3D-Modelle aus Grundkörpern (Maße = Breite w, Tiefe d, Höhe h; Vorderseite +z, Boden y=0) ---------- */
-function furnModel(T, kind, w, d, h, color){
+function furnModel(T, kind, w, d, h, color, lo){
   const G=new T.Group(), C=v=>new T.Color(v);
   const M=(c,o={})=>new T.MeshStandardMaterial({color:C(c), roughness:o.r??.7, metalness:o.m??0, transparent:o.a!=null, opacity:o.a??1, side:o.side??T.FrontSide});
-  const main=color||{sofa:'#6f7f8f',bett:'#b9a184',tisch:'#a07850',stuhl:'#a07850',schrank:'#e9e4da',kommode:'#c9a77c',regal:'#c9a77c',kueche:'#f0ede6',heizung:'#f4f4f2'}[kind]||'#ddd9d0';
+  const main=color||{ebene:'#c8ad86',treppe:'#b08a5a',wendel:'#b08a5a',sofa:'#6f7f8f',bett:'#b9a184',tisch:'#a07850',stuhl:'#a07850',schrank:'#e9e4da',kommode:'#c9a77c',regal:'#c9a77c',kueche:'#f0ede6',heizung:'#f4f4f2'}[kind]||'#ddd9d0';
   const mMain=M(main), cc=C(main), mLight=M('#'+cc.clone().offsetHSL(0,0,0.07).getHexString()), mDark=M('#'+cc.clone().offsetHSL(0,0,-0.12).getHexString());
   const white=M('#f7f7f5',{r:.25}), chrome=M('#c8ccd0',{r:.2,m:.8}), black=M('#2b2b2b',{r:.5}), wood=M('#a07850'), glass=M('#cfe6f0',{r:.05,a:.25,side:T.DoubleSide});
   const box=(x,y,z,bw,bh,bd,m)=>{ const gg=new T.BoxGeometry(Math.max(.002,bw),Math.max(.002,bh),Math.max(.002,bd)); gg.translate(x,y,z); const me=new T.Mesh(gg,m); G.add(me); return me; };
@@ -2320,6 +2446,30 @@ function furnModel(T, kind, w, d, h, color){
       cyl(-hw+.08,h+.1,0,.015,.015,.2,chrome,10); break; }
     case 'dusche': { box(0,.03,0,w,.06,d,white); box(0,1.0,hd,w,2.0-.06,.008,glass); box(hw,1.0,0,.008,2.0-.06,d,glass);
       cyl(-hw+.05,1.1,-hd+.05,.012,.012,2.0,chrome,10); cyl(-hw+.05,Math.min(h,2.1)-.05,-hd+.15,.08,.08,.015,chrome,20); break; }
+    case 'ebene': { box(0,h/2,0,w,h,d,mMain); box(0,.004,0,w-.004,.008,d-.004,white);
+      const post=M('#7c7f82',{m:.6,r:.35}); if (lo?.posts && lo.z>0.3) [-1,1].forEach(a=>box(a*(hw-.06),-lo.z/2,hd-.06,.1,lo.z,.1,post));
+      const rh=1.0, cut=(len,gs)=>{ let segs=[[-len/2,len/2]]; (gs||[]).forEach(([g0,g1])=>{ segs=segs.flatMap(([a,b])=> g1<=a||g0>=b ? [[a,b]] : [[a,Math.max(a,g0)],[Math.min(b,g1),b]]); }); return segs.filter(([a,b])=>b-a>0.06); };
+      const side=(k,len,put)=>{ if (!lo?.rail?.[k]) return; cut(len,lo.gaps?.[k]).forEach(([a,b])=>{ const m=(a+b)/2, L=b-a; put(m,L,(x,y,z,bw,bh,bd,mt)=>box(x,y,z,bw,bh,bd,mt)); [a,b].forEach(e=>put(e,0,null,true)); }); };
+      const P2=(along,L,across,k)=>({along,L,across,k});
+      [['front',w,hd,'x'],['back',w,-hd,'x'],['left',d,-hw,'z'],['right',d,hw,'z']].forEach(([k,len,off,ax])=>side(k,len,(m,L,_,isPost)=>{
+        const B=(a,y,c,la,hh,lc,mt)=> ax==='x' ? box(a,y,c,la,hh,lc,mt) : box(c,y,a,lc,hh,la,mt);
+        const inset=off-Math.sign(off)*.03;
+        if (isPost){ B(m,h+rh/2,inset,.04,rh,.04,chrome); return; }
+        B(m,h+rh/2,inset,L,rh-.1,.012,glass); B(m,h+rh,inset,L+.02,.04,.06,mDark); }));
+      break; }
+    case 'treppe': { const n=Math.max(2,Math.round(h/0.18)), r=h/n, g=d/n;
+      for (let i=0;i<n;i++) box(0,(i+1)*r-.02,hd-g*(i+.5),w-.08,.04,g+.02,mMain);
+      const Ls=Math.hypot(d,h), ang=Math.atan2(h,d);
+      [-1,1].forEach(a=>{ const st=new T.Mesh(new T.BoxGeometry(.04,.26,Ls+.08),mDark); st.position.set(a*(hw-.02),h/2-.06,0); st.rotation.x=ang; G.add(st);
+        const hr=new T.Mesh(new T.CylinderGeometry(.02,.02,Ls,10),chrome); hr.position.set(a*(hw-.02),h/2+.9,0); hr.rotation.x=Math.PI/2+ang; G.add(hr);
+        box(a*(hw-.02),.45,hd-.02,.035,.9,.035,chrome); box(a*(hw-.02),h+.45,-hd+.02,.035,.9,.035,chrome); });
+      break; }
+    case 'wendel': { const r=Math.min(w,d)/2, n=Math.max(3,Math.round(h/0.19)), rise=h/n, tot=4*Math.PI/3, th0=4*Math.PI/3, dl=tot/n;
+      cyl(0,(h+.95)/2,0,.045,.045,h+.95,chrome,14);
+      for (let i=0;i<n;i++){ const a0=th0+dl*i, gg=new T.CylinderGeometry(r,r,.04,10,1,false,a0,dl*1.04); gg.translate(0,(i+1)*rise-.02,0); G.add(new T.Mesh(gg,mMain));
+        const am=a0+dl*.5; cyl((r-.04)*Math.sin(am),(i+1)*rise+.45,(r-.04)*Math.cos(am),.011,.011,.9,chrome,6); }
+      const pts=[]; for (let k=0;k<=n*4;k++){ const t=k/(n*4), am=th0+dl*(.5+t*(n-1)); pts.push(new T.Vector3((r-.04)*Math.sin(am),(1+t*(n-1))*rise+.9,(r-.04)*Math.cos(am))); }
+      G.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts),n*6,.02,8,false),chrome)); break; }
     case 'heizung': { const n=Math.max(4,Math.round(w/.05)); for(let i=0;i<n;i++) box(-hw+w*(i+.5)/n,h/2,0,w/n*.7,h,d,mMain); box(0,h-.02,0,w,.04,d+.01,mMain); cyl(-hw+.02,h*.8,hd+.02,.02,.02,.06,chrome,10); break; }
     case 'pflanze': { const ph=Math.min(.35,h*.3); cyl(0,ph/2,0,w*.3,w*.22,ph,M('#b5653c'),20); cyl(0,ph-.01,0,w*.28,w*.28,.02,M('#4a3423'),20); cyl(0,ph+(h-ph)*.3,0,.015,.015,(h-ph)*.6,M('#5a4a2a'),6);
       const leaf=M('#4f8a3f',{r:.8}), leaf2=M('#3f7533',{r:.8}); [[0,.75,0,.5],[.18,.6,.08,.35],[-.16,.55,-.06,.38],[.05,.9,-.12,.3],[-.1,.85,.12,.32]].forEach(([x,y,z,r],i)=>sph(x*w,ph+(h-ph)*y,z*w,w*r,(h-ph)*.25,w*r,i%2?leaf:leaf2)); break; }
@@ -2363,6 +2513,18 @@ function roomSpot(r){   // Punkt im Raum mit möglichst viel Abstand zu den Wän
     if (!best||d>best.d) best={...p,d}; }
   return best || {x:xs.reduce((a,b)=>a+b)/xs.length, z:zs.reduce((a,b)=>a+b)/zs.length};
 }
+// Laufhöhe am Punkt q (Boden, Treppe oder Zwischendecke); null = dort geht es nicht weiter
+function walkFloor(q, y){
+  const tol=0.45;
+  for (const S2 of v3.stairs||[]){ const l=rotY(q.x-S2.cx, q.z-S2.cz, -S2.ry);
+    if (S2.kind==='wendel'){ const rr=Math.hypot(l.x,l.z), R=S2.w/2; if (rr>R) continue; if (rr<0.12) return null;
+      const tot=4*Math.PI/3, th0=4*Math.PI/3, rel=((Math.atan2(l.x,l.z)-th0)%(2*Math.PI)+4*Math.PI)%(2*Math.PI); if (rel>tot) continue;
+      const sy=(Math.floor(rel/(tot/S2.n))+1)*S2.h/S2.n; if (Math.abs(sy-y)<tol) return sy; if (y<tol && sy<tol) return 0; return null; }
+    if (Math.abs(l.x)<S2.w/2 && Math.abs(l.z)<S2.d/2){ const sy=Math.max(0,Math.min(1,(S2.d/2-l.z)/S2.d))*S2.h; if (Math.abs(sy-y)<tol) return sy; return null; }
+  }
+  for (const L of v3.lvls||[]){ const l=rotY(q.x-L.cx, q.z-L.cz, -L.ry); if (Math.abs(l.x)<L.w/2 && Math.abs(l.z)<L.d/2 && Math.abs(L.top-y)<tol) return L.top; }
+  return y<tol ? 0 : null;
+}
 function walkRoomAt(p){ return v3.roomsW.find(r=>inPolyXZ(p,r.pts)); }
 function walkBlocked(p,q){   // Wand im Weg? Türöffnungen sind frei
   for (const w of v3.walls){
@@ -2377,10 +2539,10 @@ function walkBlocked(p,q){   // Wand im Weg? Türöffnungen sind frei
   return false;
 }
 function walkCam(){ const W=v3.walk, f={x:-Math.sin(W.yaw)*Math.cos(W.pitch), y:Math.sin(W.pitch), z:-Math.cos(W.yaw)*Math.cos(W.pitch)};
-  v3.cam.position.set(W.pos.x,EYE,W.pos.z); v3.cam.lookAt(W.pos.x+f.x,EYE+f.y,W.pos.z+f.z); }
+  const ey=EYE+(W.y||0); v3.cam.position.set(W.pos.x,ey,W.pos.z); v3.cam.lookAt(W.pos.x+f.x,ey+f.y,W.pos.z+f.z); }
 function walkRooms(){ const cur=walkRoomAt(v3.walk.pos);
   $('#walkRooms').innerHTML=v3.roomsW.map((r,i)=>`<button class="b sm${r===cur?' on':''}" data-wr="${i}">${esc(r.name)}</button>`).join(''); v3.walk.cur=cur; }
-function walkGo(r){ const p=roomSpot(r), W=v3.walk; W.pos={x:p.x,z:p.z};
+function walkGo(r){ const p=roomSpot(r), W=v3.walk; W.pos={x:p.x,z:p.z}; W.y=0;
   // Blick zur entferntesten Wand des Raums
   let far=null; r.pts.forEach(q=>{ const d=Math.hypot(q.x-p.x,q.z-p.z); if(!far||d>far.d) far={...q,d}; }); if (far) W.yaw=Math.atan2(-(far.x-p.x),-(far.z-p.z)); W.pitch=0;
   walkCam(); walkRooms(); }
@@ -2399,7 +2561,7 @@ function walkStop(){
   const W=v3.walk; if(!W) return; v3.walk=null; v3.ctl.enabled=true; v3.cam.fov=50; v3.cam.updateProjectionMatrix();
   v3.group.traverse(o=>{ if(o.isSprite) o.visible=true; });
   // Orbit-Steuerung an der aktuellen Stelle fortsetzen
-  const f={x:-Math.sin(W.yaw), z:-Math.cos(W.yaw)}; v3.ctl.target.set(W.pos.x+f.x*0.5,EYE,W.pos.z+f.z*0.5); v3.ctl.update();
+  const f={x:-Math.sin(W.yaw), z:-Math.cos(W.yaw)}; v3.ctl.target.set(W.pos.x+f.x*0.5,EYE+(W.y||0),W.pos.z+f.z*0.5); v3.ctl.update();
   $('#walkUI').classList.add('hidden'); $('#v3walk').textContent='🧭 Rundgang'; if ($('.v3hint').dataset.o) $('.v3hint').textContent=$('.v3hint').dataset.o;
 }
 function walkStep(dt){
@@ -2410,7 +2572,7 @@ function walkStep(dt){
   if (m>0.05){
     const sp=1.4*dt, f={x:-Math.sin(W.yaw), z:-Math.cos(W.yaw)}, r={x:Math.cos(W.yaw), z:-Math.sin(W.yaw)};
     const d={x:(f.x*fw+r.x*st)*sp, z:(f.z*fw+r.z*st)*sp}, p=W.pos;
-    for (const q of [{x:p.x+d.x,z:p.z+d.z},{x:p.x+d.x,z:p.z},{x:p.x,z:p.z+d.z}]) if (!walkBlocked(p,q)){ W.pos=q; break; }
+    for (const q of [{x:p.x+d.x,z:p.z+d.z},{x:p.x+d.x,z:p.z},{x:p.x,z:p.z+d.z}]){ if (walkBlocked(p,q)) continue; const fy=walkFloor(q,W.y||0); if (fy==null) continue; W.pos=q; W.y=fy; break; }
     const cur=walkRoomAt(W.pos); if (cur && cur!==W.cur) walkRooms();
   }
   walkCam();
