@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 d)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 e)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -667,7 +667,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 d)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 e)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -1022,8 +1022,8 @@ function renderPanel(focusFirst){
       <label class="pf"><span>Name</span><input data-k="label" list="objNames" value="${esc(s.el.name||'')}"></label>
       <datalist id="objNames">${['Schrank','Bett','Sofa','Tisch','Kommode','Regal','Küchenzeile','Heizkörper','Badewanne','Dusche','WC','Waschbecken','Kamin','Treppe','Säule'].map(n=>`<option value="${n}">`).join('')}</datalist>
       <div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>!t.furn).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div>
-      <details class="dock"><summary>🛋️ Möbel mit 3D-Modell</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.furn&&!t.lvl).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
-      <details class="dock"><summary>🪜 Zwischendecke &amp; Treppe</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.lvl).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
+      <details class="dock"><summary>🛋️ Möbel mit 3D-Modell</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.furn&&!t.lvl&&!t.bau).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
+      <details class="dock"><summary>🪜 Zwischendecke, Treppe &amp; Stützbalken</summary><div class="row tpl" style="margin:4px 0">${Object.entries(OBJ_TPL).filter(([k,t])=>t.lvl||t.bau).map(([k,t])=>`<button class="b sm" data-a="tpl" data-t="${k}">${t.ic} ${t.name}</button>`).join('')}</div></details>
       ${isCeil(s.el)?'':`<label class="pf"><span>3D-Form</span><select data-k="model"><option value="">automatisch (${furnOf({...s.el,model:''})?FURN_NAMES[furnOf({...s.el,model:''})]:'Kasten'})</option><option value="box" ${s.el.model==='box'?'selected':''}>Kasten (mit Fotos je Seite)</option>${s.el.glb?`<option value="glb" ${s.el.model==='glb'?'selected':''}>🧊 3D-Datei</option>`:''}${Object.entries(FURN_NAMES).map(([k,n])=>`<option value="${k}" ${s.el.model===k?'selected':''}>${n}</option>`).join('')}</select></label>
         <div class="surf"><b>🧊 3D-Datei</b>${s.el.glb?`<span class="muted">${esc(s.el.glb.name||'Modell')}</span>`:''}<button class="b sm" data-a="glbPick">📂 ${s.el.glb?'Andere Datei':'GLB-Datei wählen'}</button>
           ${s.el.glb?'<button class="b sm" data-a="glbRot">↻ Modell 90° drehen</button><button class="b sm" data-a="glbSize">📏 Originalmaße</button><button class="b sm d" data-a="glbDel">✕</button>':''}
@@ -1036,6 +1036,7 @@ function renderPanel(focusFirst){
           +numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
           +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`
         : numField('Breite','objw',s.el.w)+numField('Tiefe','objd',s.el.d)+numField('Höhe','objh',s.el.h)+numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)
+          +(['stuetze','balken'].includes(furnOf(s.el))?bauRow(s.el):'')
           +wallRow(s.el)+'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button>'
           +(()=>{ const lv=levelUnder(s.el); if(!lv) return ''; const t=lvlTop(lv); return Math.abs((s.el.z||0)-t)<0.01 ? '<button class="b sm" data-a="onLevel" data-v="0">⬇ Auf den Boden</button>' : `<button class="b sm p" data-a="onLevel" data-v="1">⬆ Auf die Zwischendecke (${fmt(t)})</button>`; })()+'</div>'}
       ${isCeil(s.el)?'':`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
@@ -1184,6 +1185,12 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='rail'){ pushHist(); const k=e.target.dataset.s; (s.el.rail ||= {})[k]=!s.el.rail[k]; save(); renderPanel(); draw(); return; }
   if (a==='posts'){ pushHist(); s.el.posts = s.el.posts===false; save(); renderPanel(); draw(); return; }
   if (a==='onLevel'){ pushHist(); const lv=levelUnder(s.el); s.el.z = e.target.dataset.v==='1'&&lv ? lvlTop(lv) : 0; save(); renderPanel(); draw(); return; }
+  if (a==='bauMat'){ pushHist(); if (e.target.closest('button').dataset.p==='post') s.el.postMat=e.target.closest('button').dataset.v; else s.el.mat=e.target.closest('button').dataset.v; save(); renderPanel(); draw(); return; }
+  if (a==='bauSize'){ pushHist(); const b=e.target.closest('button'), v=b.dataset.v.split(',').map(Number);
+    if (b.dataset.p==='post') s.el.postS=v[0]; else if (v.length===2){ s.el.d=v[0]; s.el.h=v[1]; bauFit(s.el); } else { s.el.w=v[0]; s.el.d=v[0]; }
+    save(); renderPanel(); draw(); return; }
+  if (a==='bauRound'){ pushHist(); if (e.target.dataset.v==='1') s.el.round=true; else delete s.el.round; save(); renderPanel(); draw(); return; }
+  if (a==='bauFit'){ pushHist(); bauFit(s.el); save(); renderPanel(); draw(); toast(furnOf(s.el)==='stuetze'?'Stütze reicht jetzt bis '+fmt(s.el.h):'Balken-Unterkante jetzt auf '+fmt(s.el.z)); return; }
   if (a==='stHand'){ pushHist(); const v=e.target.dataset.v; if (v==='both') delete s.el.hand; else s.el.hand=v; save(); renderPanel(); draw(); return; }
   if (a==='objWall'){ const r=objRoom(s.el); if(!r) return; pushHist(); const i=+e.target.dataset.i; objToWallI(s.el,r,i); save(); renderPanel(); draw(); toast('An Wand '+(i+1)+' gesetzt'); return; }
   if (a==='stFlip'){ pushHist(); s.el.rot=((s.el.rot||0)+180)%360; save(); renderPanel(); draw(); toast('Laufrichtung umgedreht'); return; }
@@ -1213,6 +1220,7 @@ $('#skPanel').addEventListener('click', e=>{
     if (t.furn){ delete s.el.mount; delete s.el.lamp; delete s.el.hang; s.el.z=t.z||0; s.el.model=t.furn;
       if (t.furn==='ebene') s.el.rail ||= {front:true};
       if (t.furn==='treppe'||t.furn==='wendel'){ const lv=nearestLevel(s.el); if (lv){ stFit(s.el,lv); stairAttach(s.el,lv); toast('Treppe an die Zwischendecke angelegt'); } }
+      else if (t.bau){ s.el.mat ||= 'holz'; const lv=bauFit(s.el); if (t.furn==='balken' && lv){ s.el.w=lv.w; s.el.rot=lv.rot||0; } toast(t.name+' eingefügt – Material und Stärke unten wählen'); }
       else if (t.wall) objToWall(s.el,true);
       save(); renderPanel(); draw(); return; }
     delete s.el.model;
@@ -1270,13 +1278,36 @@ const OBJ_TPL = {
   ebene: {ic:'🟫', name:'Zwischendecke', w:3.00, d:2.00, h:0.20, z:2.20, furn:'ebene', lvl:true, wall:true},
   trep:  {ic:'🪜', name:'Treppe',        w:0.80, d:3.40, h:2.40, furn:'treppe', lvl:true},
   wend:  {ic:'🌀', name:'Wendeltreppe',  w:1.60, d:1.60, h:2.40, furn:'wendel', lvl:true},
+  // Tragwerk
+  stue:  {ic:'🪵', name:'Stütze',        w:0.12, d:0.12, h:2.20, furn:'stuetze', bau:true},
+  balk:  {ic:'➖', name:'Balken',        w:3.00, d:0.12, h:0.20, furn:'balken', bau:true},
 };
+const BAUMAT={holz:{n:'Holz',c:'#c49a64',r:.85}, leim:{n:'Leimholz',c:'#dfbd8a',r:.6}, stahl:{n:'Stahl',c:'#5d656d',r:.35,m:.7}, verz:{n:'Stahl verzinkt',c:'#aab1b6',r:.3,m:.8}, beton:{n:'Beton',c:'#a8a6a0',r:.95}, weiss:{n:'weiß lackiert',c:'#f1efe9',r:.4}};
+function bauRow(el, pre){   // Material + Stärke für Stützen/Balken (pre='post' → Stützen der Zwischendecke)
+  const isP=pre==='post', f=isP?'ebene':furnOf(el), mat=(isP?el.postMat:el.mat)||(isP?'stahl':'holz'), cur=isP?(el.postS||0.1):null;
+  const mb=Object.entries(BAUMAT).map(([k,b])=>`<button class="b sm${mat===k?' p':''}" data-a="bauMat" data-v="${k}" data-p="${pre||''}"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${b.c};margin-right:4px;border:1px solid #0003;pointer-events:none"></span>${b.n}</button>`).join('');
+  const cm=v=>Math.round(v*100);
+  const sz = f==='balken' ? [[.08,.16],[.10,.20],[.12,.24],[.14,.28],[.16,.32],[.20,.40]].map(([a,b])=>`<button class="b sm${Math.abs(el.d-a)<.001&&Math.abs(el.h-b)<.001?' p':''}" data-a="bauSize" data-v="${a},${b}">${cm(a)}×${cm(b)}</button>`).join('')
+    : [.08,.10,.12,.14,.16,.20,.24].map(a=>`<button class="b sm${Math.abs((isP?cur:el.w)-a)<.001&&(isP||Math.abs(el.d-a)<.001)?' p':''}" data-a="bauSize" data-v="${a}" data-p="${pre||''}">${cm(a)}</button>`).join('');
+  const extra = isP ? '' : f==='stuetze'
+    ? `<div class="row" style="margin-top:4px"><button class="b sm${el.round?'':' p'}" data-a="bauRound" data-v="0">▢ eckig</button><button class="b sm${el.round?' p':''}" data-a="bauRound" data-v="1">◯ rund</button><button class="b sm" data-a="bauFit">↕ Bis zur Decke / Zwischendecke</button></div>`
+    : `<div class="row" style="margin-top:4px"><button class="b sm" data-a="bauFit">⬆ Unter die Decke / Zwischendecke</button></div>`;
+  return `<div class="row" style="margin-top:4px"><span class="muted">${isP?'Stützen-Material':'Material'}:</span>${mb}</div>
+    <div class="row" style="margin-top:4px"><span class="muted">${f==='balken'?'Querschnitt B×H (cm)':isP?'Stützen-Stärke (cm)':'Stärke (cm)'}:</span>${sz}</div>${extra}
+    ${isP?'':`<p class="muted" style="margin:2px 0">${f==='balken'?'Breite = Länge des Balkens, Tiefe × Höhe = Querschnitt. „Höhe über Boden“ ist die Unterkante.':'Breite × Tiefe = Querschnitt. Andere Maße kannst du oben frei eintragen.'}</p>`}`;
+}
+function bauFit(el){   // Stütze bis zur Decke bzw. Unterkante der Zwischendecke; Balken direkt darunter
+  const lv=levelUnder(el), top = lv ? (lv.z||0) : ceilAt(el.pts[0]);
+  if (furnOf(el)==='stuetze'){ el.z=0; el.h=Math.round(top*1000)/1000; }
+  else { el.z=Math.max(0,Math.round((top-el.h)*1000)/1000); }
+  return lv;
+}
 // 3D-Form eines Objekts: ausdrücklich gewählt, sonst aus dem Namen erraten (mit Seitenfotos bleibt es ein Kasten)
-const FURN_NAMES={ebene:'Zwischendecke / Galerie',treppe:'Treppe (gerade)',wendel:'Wendeltreppe',sofa:'Sofa',bett:'Bett',tisch:'Tisch',stuhl:'Stuhl',schrank:'Schrank',kommode:'Kommode',regal:'Regal',kueche:'Küchenzeile',wc:'WC',waschbecken:'Waschbecken',wanne:'Badewanne',dusche:'Dusche',heizung:'Heizkörper',pflanze:'Pflanze'};
+const FURN_NAMES={stuetze:'Stütze / Pfosten',balken:'Balken / Träger',ebene:'Zwischendecke / Galerie',treppe:'Treppe (gerade)',wendel:'Wendeltreppe',sofa:'Sofa',bett:'Bett',tisch:'Tisch',stuhl:'Stuhl',schrank:'Schrank',kommode:'Kommode',regal:'Regal',kueche:'Küchenzeile',wc:'WC',waschbecken:'Waschbecken',wanne:'Badewanne',dusche:'Dusche',heizung:'Heizkörper',pflanze:'Pflanze'};
 function furnOf(el){
   if (el.model==='box') return null; if (el.model) return el.model;
   if (['front','back','left','right','top'].some(k=>el.surf?.[k])) return null;
-  const n=(el.name||'').toLowerCase(), m=[['wendel','wendel'],['treppe','treppe'],['zwischendecke','ebene'],['galerie','ebene'],['hochebene','ebene'],['empore','ebene'],['sofa','sofa'],['couch','sofa'],['bett','bett'],['stuhl','stuhl'],['sessel','sofa'],['tisch','tisch'],['kommode','kommode'],['regal','regal'],['küche','kueche'],['kueche','kueche'],['schrank','schrank'],['wc','wc'],['toilette','wc'],['waschbecken','waschbecken'],['waschtisch','waschbecken'],['wanne','wanne'],['dusche','dusche'],['heizkörper','heizung'],['heizung','heizung'],['pflanze','pflanze']];
+  const n=(el.name||'').toLowerCase(), m=[['stütze','stuetze'],['pfosten','stuetze'],['balken','balken'],['träger','balken'],['wendel','wendel'],['treppe','treppe'],['zwischendecke','ebene'],['galerie','ebene'],['hochebene','ebene'],['empore','ebene'],['sofa','sofa'],['couch','sofa'],['bett','bett'],['stuhl','stuhl'],['sessel','sofa'],['tisch','tisch'],['kommode','kommode'],['regal','regal'],['küche','kueche'],['kueche','kueche'],['schrank','schrank'],['wc','wc'],['toilette','wc'],['waschbecken','waschbecken'],['waschtisch','waschbecken'],['wanne','wanne'],['dusche','dusche'],['heizkörper','heizung'],['heizung','heizung'],['pflanze','pflanze']];
   return (m.find(([k])=>n.includes(k))||[])[1]||null;
 }
 /* ---------- Zwischendecke (zweite Ebene) und Treppen ---------- */
@@ -1426,6 +1457,7 @@ function lvlPanel(el){
           ${(()=>{ const g=lvlGeo(el); if(!g) return ''; const B=(m,on,t)=>`<button class="b sm${on?' p':''}" data-a="lvSpan" data-v="${m}">${t}</button>`;
             return `<div class="row" style="margin-top:4px"><span class="muted">Zusätzlich an:</span>${B('l',g.touchL,'⇤ linke Nachbarwand')}${B('r',g.touchR,'rechte Nachbarwand ⇥')}${B('lr',g.touchL&&g.touchR,'↔ ganze Wandlänge')}${g.D!=null?B('f',g.touchF,'⇣ bis gegenüber ('+fmt(g.D)+')'):''}</div>`; })()}
           <p class="muted" style="margin:2px 0">Die Rückseite der Zwischendecke liegt an dieser Wand. Mit „Zusätzlich an“ reicht sie bis an die Nachbarwände (Ecke, ganze Breite) oder bis zur gegenüberliegenden Wand – grün = liegt dort an. Welche Wand welche Nummer hat, siehst du, wenn du im Raum eine Wand antippst. Angelegte Treppen wandern mit.</p>`; })()}
+      ${el.posts!==false?bauRow(el,'post'):''}
       <div class="row" style="margin-top:4px"><button class="b sm${el.posts!==false?' p':''}" data-a="posts">Stützen vorne</button><button class="b sm" data-a="toWall">🧲 An nächste Wand</button><button class="b sm p" data-a="addStair" data-v="treppe">🪜 + Treppe</button><button class="b sm" data-a="addStair" data-v="wendel">🌀 + Wendeltreppe</button></div>
       <p class="muted" style="margin:2px 0">Die dicke Kante ist vorne. An der Stelle, wo eine Treppe oben ankommt, lässt das Geländer automatisch eine Lücke. Möbel oben: Möbel auf die Fläche ziehen und „⬆ Auf die Zwischendecke“ tippen.</p>
       ${col}${rot}`; }
@@ -2538,7 +2570,8 @@ function build3D(){
       const holes=lvlHoles(el);
       lo={rail:el.rail||{}, keys, poly:P, holes, posts:el.posts!==false, z:el.z||0, gaps}; v3.lvls.push({cx:c.x, cz:c.z, ry, w, d, top, poly:P, holes:holes.map(hh=>hh.pts)}); }
     if (fm==='treppe'||fm==='wendel') lo={hand:el.hand||'both', rh:el.rh??0.9};
-    else if (lo) lo.rh=el.rh??1.0;
+    else if (fm==='stuetze'||fm==='balken') lo={mat:el.mat||'holz', round:!!el.round};
+    else if (lo){ lo.rh=el.rh??1.0; lo.pmat=el.postMat||'stahl'; lo.ps=el.postS||0.1; }
     if (fm){ const grp=furnModel(THREE, fm, w, d, h, el.color || (fts[4]?.avg) || null, lo); grp.position.set(c.x, el.z||0, c.z); grp.rotation.y=-(el.rot||0)*Math.PI/180; g.add(grp); return; }
     const om=new THREE.Mesh(bg,omat);
     om.position.set(c.x,0,c.z); om.rotation.y=-(el.rot||0)*Math.PI/180; g.add(om);
@@ -2590,6 +2623,7 @@ function furnModel(T, kind, w, d, h, color, lo){
   const main=color||{ebene:'#c8ad86',treppe:'#b08a5a',wendel:'#b08a5a',sofa:'#6f7f8f',bett:'#b9a184',tisch:'#a07850',stuhl:'#a07850',schrank:'#e9e4da',kommode:'#c9a77c',regal:'#c9a77c',kueche:'#f0ede6',heizung:'#f4f4f2'}[kind]||'#ddd9d0';
   const mMain=M(main), cc=C(main), mLight=M('#'+cc.clone().offsetHSL(0,0,0.07).getHexString()), mDark=M('#'+cc.clone().offsetHSL(0,0,-0.12).getHexString());
   const white=M('#f7f7f5',{r:.25}), chrome=M('#c8ccd0',{r:.2,m:.8}), black=M('#2b2b2b',{r:.5}), wood=M('#a07850'), glass=M('#cfe6f0',{r:.05,a:.25,side:T.DoubleSide});
+  const bauM=k=>{ const b=BAUMAT[k]||BAUMAT.holz; return M(b.c,{r:b.r,m:b.m||0}); };
   const box=(x,y,z,bw,bh,bd,m)=>{ const gg=new T.BoxGeometry(Math.max(.002,bw),Math.max(.002,bh),Math.max(.002,bd)); gg.translate(x,y,z); const me=new T.Mesh(gg,m); G.add(me); return me; };
   const cyl=(x,y,z,r1,r2,hh,m,seg=20)=>{ const gg=new T.CylinderGeometry(r1,r2,hh,seg); gg.translate(x,y,z); G.add(new T.Mesh(gg,m)); };
   const sph=(x,y,z,rx,ry,rz,m)=>{ const gg=new T.SphereGeometry(1,24,16); gg.scale(rx,ry,rz); gg.translate(x,y,z); G.add(new T.Mesh(gg,m)); };
@@ -2635,9 +2669,9 @@ function furnModel(T, kind, w, d, h, color, lo){
       const sg=new T.ExtrudeGeometry(sh,{depth:h, bevelEnabled:false}); sg.rotateX(Math.PI/2); sg.translate(0,h,0); G.add(new T.Mesh(sg,mMain));
       const ug=new T.ShapeGeometry(sh); ug.rotateX(Math.PI/2); ug.translate(0,-.003,0); G.add(new T.Mesh(ug,M('#f7f7f5',{r:.5,side:T.DoubleSide})));
       const inside=(x,z)=>inPolyL(x,z,P), nIn=(A,B)=>{ const L=Math.hypot(B[0]-A[0],B[1]-A[1]), ux=(B[0]-A[0])/L, uz=(B[1]-A[1])/L, mx=(A[0]+B[0])/2, mz=(A[1]+B[1])/2; return inside(mx-uz*.02, mz+ux*.02) ? [-uz,ux] : [uz,-ux]; };
-      const post=M('#7c7f82',{m:.6,r:.35});
+      const post=bauM(lo?.pmat||'stahl'), ps=lo?.ps||0.1;
       if (lo?.posts && lo.z>0.3) P.forEach((V,i)=>{ if (Math.abs(V[1]+hd)<1e-6) return; const A=P[(i-1+P.length)%P.length], B=P[(i+1)%P.length], n1=nIn(A,V), n2=nIn(V,B);
-        const px=V[0]+(n1[0]+n2[0])*.06, pz=V[1]+(n1[1]+n2[1])*.06; if (!inside(px,pz)) return; box(px,-lo.z/2,pz,.1,lo.z,.1,post); });   // nur an Außenecken, nicht an der Wand
+        const px=V[0]+(n1[0]+n2[0])*(ps/2+.01), pz=V[1]+(n1[1]+n2[1])*(ps/2+.01); if (!inside(px,pz)) return; box(px,-lo.z/2,pz,ps,lo.z,ps,post); });   // nur an Außenecken, nicht an der Wand
       const rh=lo?.rh??1.0, cut=(len,gs)=>{ let segs=[[0,len]]; (gs||[]).forEach(([g0,g1])=>{ segs=segs.flatMap(([a,b])=> g1<=a||g0>=b ? [[a,b]] : [[a,Math.max(a,g0)],[Math.min(b,g1),b]]); }); return segs.filter(([a,b])=>b-a>0.06); };
       const bar=(cx,cy,cz,len,hh,th,ang,mt)=>{ const me=new T.Mesh(new T.BoxGeometry(len,hh,th),mt); me.position.set(cx,cy,cz); me.rotation.y=ang; G.add(me); };
       P.forEach((A,i)=>{ if (!lo?.rail?.[keys[i]]) return; const B=P[(i+1)%P.length], Le=Math.hypot(B[0]-A[0],B[1]-A[1]), ux=(B[0]-A[0])/Le, uz=(B[1]-A[1])/Le, n=nIn(A,B), ang=Math.atan2(-uz,ux);
@@ -2663,6 +2697,8 @@ function furnModel(T, kind, w, d, h, color, lo){
         const am=a0+dl*.5; cyl((r-.04)*Math.sin(am),(i+1)*rise+wrh/2,(r-.04)*Math.cos(am),.011,.011,wrh,chrome,6); }
       const pts=[]; for (let k=0;k<=n*4;k++){ const t=k/(n*4), am=th0+dl*(.5+t*(n-1)); pts.push(new T.Vector3((r-.04)*Math.sin(am),(1+t*(n-1))*rise+wrh,(r-.04)*Math.cos(am))); }
       G.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts),n*6,.02,8,false),chrome)); break; }
+    case 'stuetze': { const mt=bauM(lo?.mat); if (lo?.round) cyl(0,h/2,0,w/2,w/2,h,mt,24); else box(0,h/2,0,w,h,d,mt); break; }
+    case 'balken': { box(0,h/2,0,w,h,d,bauM(lo?.mat)); break; }
     case 'heizung': { const n=Math.max(4,Math.round(w/.05)); for(let i=0;i<n;i++) box(-hw+w*(i+.5)/n,h/2,0,w/n*.7,h,d,mMain); box(0,h-.02,0,w,.04,d+.01,mMain); cyl(-hw+.02,h*.8,hd+.02,.02,.02,.06,chrome,10); break; }
     case 'pflanze': { const ph=Math.min(.35,h*.3); cyl(0,ph/2,0,w*.3,w*.22,ph,M('#b5653c'),20); cyl(0,ph-.01,0,w*.28,w*.28,.02,M('#4a3423'),20); cyl(0,ph+(h-ph)*.3,0,.015,.015,(h-ph)*.6,M('#5a4a2a'),6);
       const leaf=M('#4f8a3f',{r:.8}), leaf2=M('#3f7533',{r:.8}); [[0,.75,0,.5],[.18,.6,.08,.35],[-.16,.55,-.06,.38],[.05,.9,-.12,.3],[-.1,.85,.12,.32]].forEach(([x,y,z,r],i)=>sph(x*w,ph+(h-ph)*y,z*w,w*r,(h-ph)*.25,w*r,i%2?leaf:leaf2)); break; }
