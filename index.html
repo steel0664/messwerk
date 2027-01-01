@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 f)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 g)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -667,7 +667,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 f)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 g)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -1076,7 +1076,7 @@ function renderPanel(focusFirst){
           +numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
           +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`
         : numField('Breite','objw',s.el.w)+numField('Tiefe','objd',s.el.d)+numField('Höhe','objh',s.el.h)+numField('Höhe über Boden (Unterkante)','objz',s.el.z||0)
-          +(['stuetze','balken'].includes(furnOf(s.el))?bauRow(s.el):'')
+          +(['stuetze','balken'].includes(furnOf(s.el))?bauRow(s.el):'')+distRow(s.el)
           +wallRow(s.el)+'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button>'
           +(()=>{ const lv=levelUnder(s.el); if(!lv) return ''; const t=lvlTop(lv); return Math.abs((s.el.z||0)-t)<0.01 ? '<button class="b sm" data-a="onLevel" data-v="0">⬇ Auf den Boden</button>' : `<button class="b sm p" data-a="onLevel" data-v="1">⬆ Auf die Zwischendecke (${fmt(t)})</button>`; })()+'</div>'}
       ${isCeil(s.el)?'':`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>
@@ -1150,6 +1150,7 @@ function applyPanel(inp){
     case 'objd': s.el.d=num; break;
     case 'objh': s.el.h=num; break;
     case 'objz': s.el.z=num||0; break;
+    case 'dwL': case 'dwR': case 'dwB': case 'dwF': { if (num==null) break; const d=objDists(s.el).find(x=>x.k===k); if(!d) break; const mv=(d.m-num)*d.ppm; s.el.pts=[{x:s.el.pts[0].x+d.dir.x*mv, y:s.el.pts[0].y+d.dir.y*mv}]; break; }
     case 'lcw': s.el.lcw=num; railFix(s.el); break;
     case 'lcd': s.el.lcd=num; railFix(s.el); break;
     case 'rh': if (num>0.2 && num<3) s.el.rh=num; else delete s.el.rh; break;
@@ -1187,6 +1188,7 @@ $('#skPanel').addEventListener('change', e=>{
   if (/^dk(I|To|J)$/.test(e.target.dataset.k||'')){ const k=e.target.dataset.k; dockUI[k==='dkI'?'i':k==='dkTo'?'to':'j']=e.target.value; dockUI.open=true; if(k==='dkTo') dockUI.j=null; renderPanel(); return; }
   if (e.target.dataset.k==='seg'){ applyScale(skSelected.el); save(); draw(); return; }
   if (/^(lcw|lcd|lch)$/.test(e.target.dataset.k||'')){ renderPanel(); return; }
+  if (/^dw[LRBF]$/.test(e.target.dataset.k||'')){ if (skSelected?.el) skSelected.el._dwOpen=true; renderPanel(); if (skSelected?.el) delete skSelected.el._dwOpen; return; }
   if (e.target.dataset.k==='value' && skSelected.type==='line'){ scaleLine(skSelected.el); save(); draw(); return; }
   if (e.target.dataset.k==='autoScale'){ const s=skSelected; pushHist(); s.el.autoScale=e.target.checked; if(s.el.autoScale) applyScale(s.el); save(); draw(); return; }
   if (/^ang\d+$/.test(e.target.dataset.k||'')){ applyScale(skSelected.el); save(); renderPanel(); draw(); return; }
@@ -1517,7 +1519,7 @@ function lvlPanel(el){
     ${m==='treppe'?`<div class="row" style="margin-top:4px"><span class="muted">Handlauf (beim Hochgehen):</span>${[['both','beide Seiten'],['l','nur links'],['r','nur rechts'],['none','keiner']].map(([v,t])=>`<button class="b sm${(el.hand||'both')===v?' p':''}" data-a="stHand" data-v="${v}">${t}</button>`).join('')}</div>`:''}
     ${m==='wendel'||(el.hand||'both')!=='none'?numField('Geländer-/Handlaufhöhe (über der Stufe)','rh',el.rh??0.9):''}
     <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
-    ${wallRow(el)}
+    ${wallRow(el)}${distRow(el)}
     ${lv?`<div class="row" style="margin-top:4px"><button class="b sm p" data-a="stFit">🔗 An Zwischendecke anpassen &amp; anlegen</button><button class="b sm" data-a="stThru">🕳 Durch Deckenöffnung</button><button class="b sm" data-a="stNotch">✂ Zwischendecke über der Treppe aussparen</button></div>
       <p class="muted" style="margin:2px 0">Endet die Treppe oben mitten in der Zwischendecke, bekommt diese automatisch ein Treppenloch mit Geländer.</p>`:''}
     <p class="muted" style="margin:2px 0">${m==='wendel'?'Der Pfeil zeigt die Laufrichtung nach oben.':'Die dicke Kante ist der Antritt (unten), der Pfeil zeigt nach oben.'}</p>
@@ -1564,6 +1566,21 @@ function objToWallI(el, r, i){   // an genau diese Wand; Treppen mit der Längss
 function wallRow(el){ const r=objRoom(el); if(!r) return ''; const cur=objWalls(el), st=['treppe','wendel'].includes(lvlOf(el));
   return `<div class="row" style="margin-top:4px"><span class="muted">An Wand:</span>${r.pts.map((_,i)=>`<button class="b sm${cur.includes(i)?' p':''}" data-a="objWall" data-i="${i}">Wand ${i+1}${r.vals[i]!=null?' ('+fmt(r.vals[i])+')':''}</button>`).join('')}${st&&lvlOf(el)==='treppe'?'<button class="b sm" data-a="stFlip">⇅ Laufrichtung umdrehen</button>':''}</div>
     <p class="muted" style="margin:2px 0">${st?'Die Treppe liegt mit einer Längsseite an der gewählten Wand (grün).':'Die Rückseite liegt an der gewählten Wand (grün).'} Entlang der Wand kannst du sie danach noch verschieben.</p>`; }
+
+// Abstände der Objekt-Außenkanten zu den Wänden (je Seite: Strahl von der Kantenmitte nach außen)
+const DW_SIDES=[['dwL','links',-1,0],['dwR','rechts',1,0],['dwB','hinten',0,-1],['dwF','vorne',0,1]];
+function objDists(el){
+  const r=objRoom(el); if(!r || r.type!=='poly') return []; const ppm=roomPPM(r)||objPPM(el), a=(el.rot||0)*Math.PI/180, co=Math.cos(a), si=Math.sin(a), c=el.pts[0];
+  const ew=(el.w||0.5)/2, ed=(el.d||0.5)/2;
+  return DW_SIDES.map(([k,name,lx,ly])=>{ const dir={x:lx*co-ly*si, y:lx*si+ly*co}, half=(lx?ew:ed)*ppm, o={x:c.x+dir.x*half, y:c.y+dir.y*half}; let best=null, wi=-1;
+    r.pts.forEach((_,i)=>{ const [A,B]=segPts(r,i), ex=B.x-A.x, ey=B.y-A.y, den=dir.x*ey-dir.y*ex; if(Math.abs(den)<1e-9) return;   // Strahl ab Objektmitte
+      const t=((A.x-c.x)*ey-(A.y-c.y)*ex)/den, u=((A.x-c.x)*dir.y-(A.y-c.y)*dir.x)/den; if (t>1e-6 && u>=-1e-6 && u<=1+1e-6 && (best==null||t<best)){ best=t; wi=i; } });
+    return best==null ? null : {k, name, dir, o, h:{x:c.x+dir.x*best, y:c.y+dir.y*best}, m:(best-half)/ppm, wi, ppm}; }).filter(Boolean);
+}
+function distRow(el){ const D=objDists(el); if(!D.length) return '';
+  return `<details class="dock"${el._dwOpen?' open':''}><summary>📏 Abstand der Außenkanten zu den Wänden</summary>
+    ${D.map(d=>numField('Abstand '+d.name+' (→ Wand '+(d.wi+1)+')', d.k, Math.round(d.m*1000)/1000)).join('')}
+    <p class="muted" style="margin:2px 0">Wert eintragen → das Objekt rückt entsprechend. „vorne“ ist die dicke Kante in der Skizze. Die Maße werden in der Skizze angezeigt, solange das Objekt ausgewählt ist. Ein negativer Wert heißt: das Objekt ragt in die Wand.</p></details>`; }
 
 /* ---------- Räume einer Etage verbinden ---------- */
 let dockUI={el:null};
@@ -1900,6 +1917,11 @@ function draw(){
       ctx.fillStyle='#1d2321'; ctx.font=`600 ${13*s0}px system-ui,sans-serif`; ctx.textAlign='left'; ctx.textBaseline='bottom';
       ctx.fillText((nice<1? Math.round(nice*100)+' cm' : nice+' m')+' · Maßstab', x+4*s0, y-9*s0); ctx.restore();
     }
+    if (skSelected?.type==='obj' && !MS.on){ const D=objDists(skSelected.el); ctx.save(); ctx.strokeStyle='#d0506a'; ctx.fillStyle='#d0506a'; ctx.lineWidth=1.5*sc; ctx.setLineDash([5*sc,3*sc]);
+      D.forEach(d=>{ if (Math.abs(d.m)<0.005) return; ctx.beginPath(); ctx.moveTo(d.o.x,d.o.y); ctx.lineTo(d.h.x,d.h.y); ctx.stroke();
+        const mx=(d.o.x+d.h.x)/2, my=(d.o.y+d.h.y)/2, t=fmt(d.m); ctx.font=`600 ${11*sc}px system-ui,sans-serif`; const tw=ctx.measureText(t).width;
+        ctx.fillStyle='rgba(255,255,255,.9)'; ctx.fillRect(mx-tw/2-3*sc,my-8*sc,tw+6*sc,16*sc); ctx.fillStyle='#d0506a'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(t,mx,my); });
+      ctx.restore(); }
     msDraw(sc);
     renderRooms();
   };
