@@ -1171,6 +1171,9 @@ $('#skPanel').addEventListener('click', e=>{
   if (a==='rail'){ pushHist(); const k=e.target.dataset.s; (s.el.rail ||= {})[k]=!s.el.rail[k]; save(); renderPanel(); draw(); return; }
   if (a==='posts'){ pushHist(); s.el.posts = s.el.posts===false; save(); renderPanel(); draw(); return; }
   if (a==='onLevel'){ pushHist(); const lv=levelUnder(s.el); s.el.z = e.target.dataset.v==='1'&&lv ? lvlTop(lv) : 0; save(); renderPanel(); draw(); return; }
+  if (a==='stNotch'){ const lv=nearestLevel(s.el); if(!lv) return; pushHist(); const r=stairNotch(s.el,lv);
+    const msg={L:'Zwischendecke ist jetzt eine L-Form – über der Treppe frei', narrow:'Zwischendecke endet jetzt neben der Treppe', none:'Die Zwischendecke liegt nicht über der Treppe', wide:'Treppe ist breiter als die Zwischendecke – bitte Maße prüfen', middle:'Treppe liegt mitten unter der Zwischendecke – dafür „🕳 Durch Deckenöffnung“ nutzen'}[r];
+    save(); renderPanel(); draw(); toast(msg); return; }
   if (a==='stThru'){ const lv=nearestLevel(s.el); if(!lv) return; pushHist(); stFit(s.el,lv); stairThrough(s.el,lv); save(); renderPanel(); draw(); toast('Treppe führt jetzt durch eine Deckenöffnung'); return; }
   if (a==='stFit'){ const lv=nearestLevel(s.el); if(!lv) return; pushHist(); stFit(s.el,lv); stairAttach(s.el,lv); save(); renderPanel(); draw(); toast('Höhe '+fmt(s.el.h)+' übernommen und angelegt'); return; }
   if (a==='addStair'){ pushHist(); const kind=e.target.dataset.v, T=OBJ_TPL[kind==='wendel'?'wend':'trep'];
@@ -1351,6 +1354,21 @@ function stairThrough(st, lv){   // Treppe unter die Zwischendecke: läuft Richt
   const xR=Math.max(...P.filter(q=>q[1]<-hd+1e-6).map(q=>q[0])), x=xR-(st.w||0.8)/2-0.01, y=wd ? -hd+0.9+(st.w||1.6)/2 : -hd+0.9+st.d/2;
   st.rot=lv.rot||0; st.z=0; st.pts=[{x:c.x+(x*co-y*si)*ppm, y:c.y+(x*si+y*co)*ppm}];
 }
+function stairNotch(st, lv){   // Zwischendecke über der Treppe aussparen (Ecke → L-Form, ganze Tiefe → schmaler)
+  const ppm=objPPM(lv), a0=(lv.rot||0)*Math.PI/180, hw=lv.w/2, hd=lv.d/2, T=0.35;
+  const dx=(st.pts[0].x-lv.pts[0].x)/ppm, dy=(st.pts[0].y-lv.pts[0].y)/ppm, cx=dx*Math.cos(a0)+dy*Math.sin(a0), cz=-dx*Math.sin(a0)+dy*Math.cos(a0);
+  const ar=((st.rot||0)-(lv.rot||0))*Math.PI/180, co=Math.cos(ar), si=Math.sin(ar), toL=(x,y)=>[cx+x*co-y*si, cz+x*si+y*co];
+  const w=(st.w||0.8)+0.06, d=lvlOf(st)==='wendel'?(st.w||1.6)+0.1:(st.d||3), hl=lvlOf(st)==='wendel'?d:Math.max(0.8, Math.min(d, d*(1-((lv.z||0)-2.0)/(st.h||2.4))));
+  const C=[[-w/2,-d/2],[w/2,-d/2],[w/2,-d/2+hl],[-w/2,-d/2+hl]].map(([x,y])=>toL(x,y));
+  let x0=Math.min(...C.map(q=>q[0])), x1=Math.max(...C.map(q=>q[0])), z0=Math.min(...C.map(q=>q[1])), z1=Math.max(...C.map(q=>q[1]));
+  if (x1<=-hw+0.02 || x0>=hw-0.02 || z1<=-hd+0.02 || z0>=hd-0.02) return 'none';
+  const L=x0<-hw+T, R=x1>hw-T, F=z1>hd-T, B=z0<-hd+T;
+  if (L&&R) return 'wide';
+  const cut=(nx0,nx1)=>{ const c=lv.pts[0], mx=(nx0+nx1)/2, A=Math.cos(a0), S=Math.sin(a0); lv.w=Math.round((nx1-nx0)*1000)/1000; lv.pts=[{x:c.x+mx*A*ppm, y:c.y+mx*S*ppm}]; };
+  if (F&&B || !(F||B)){ if (L){ cut(x1,hw); } else if (R){ cut(-hw,x0); } else return 'middle'; railFix(lv); return 'narrow'; }
+  if (!(L||R)) return 'middle';
+  lv.lform='L'; lv.lcorner=(F?'f':'b')+(R?'r':'l'); lv.lcw=Math.round((R?hw-x0:x1+hw)*1000)/1000; lv.lcd=Math.round((F?hd-z0:z1+hd)*1000)/1000; lv.lch=0; railDefault(lv); return 'L';
+}
 function fitsRoom(el, ref){ const r=SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(ref.pts[0],x.pts)); if(!r) return true; const c=el.pts[0];
   return objCorners(el).every(q=>inPoly({x:c.x+(q.x-c.x)*0.97, y:c.y+(q.y-c.y)*0.97}, r.pts)); }
 function stairAttach(st, lv){   // Treppe oben an die Zwischendecke: vorne rechts, sonst seitlich an der Wand entlang (wenn sie sonst aus dem Raum ragt)
@@ -1397,7 +1415,7 @@ function lvlPanel(el){
   return `<b>${m==='wendel'?'🌀 Wendeltreppe':'🪜 Treppe'}</b>${head}
     ${m==='wendel'?numField('Durchmesser','objw',el.w):numField('Breite','objw',el.w)+numField('Lauflänge (waagerecht)','objd',el.d)}${numField('Höhe (Boden bis oben)','objh',el.h)}
     <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
-    ${lv?`<div class="row" style="margin-top:4px"><button class="b sm p" data-a="stFit">🔗 An Zwischendecke anpassen &amp; anlegen</button><button class="b sm" data-a="stThru">🕳 Durch Deckenöffnung</button></div>
+    ${lv?`<div class="row" style="margin-top:4px"><button class="b sm p" data-a="stFit">🔗 An Zwischendecke anpassen &amp; anlegen</button><button class="b sm" data-a="stThru">🕳 Durch Deckenöffnung</button><button class="b sm" data-a="stNotch">✂ Zwischendecke über der Treppe aussparen</button></div>
       <p class="muted" style="margin:2px 0">Endet die Treppe oben mitten in der Zwischendecke, bekommt diese automatisch ein Treppenloch mit Geländer.</p>`:''}
     <p class="muted" style="margin:2px 0">${m==='wendel'?'Der Pfeil zeigt die Laufrichtung nach oben.':'Die dicke Kante ist der Antritt (unten), der Pfeil zeigt nach oben.'}</p>
     ${col}${rot}`;
