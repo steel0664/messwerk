@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: lange gedrückt halten, bis es kurz vibriert, dann ziehen – sonst bewegt Ziehen nur die Ansicht.</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 c)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -667,7 +667,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: lange gedrückt halten, bis es kurz vibriert, dann ziehen – sonst bewegt Ziehen nur die Ansicht.'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 c)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -905,7 +905,7 @@ cv.addEventListener('pointerdown', e=>{
     // Ziehen bewegt die Ansicht; erst nach langem Drücken (ohne Bewegen) wird das Angetippte verschoben
     const pd={mode:'pan', c0:cvPt(e), o0:{...view}, pending:(mv && !skLock)?mv:null}; drag=pd;
     if (pd.pending) setTimeout(()=>{ if (drag!==pd || pd.panned) return; view.ox=pd.o0.ox; view.oy=pd.o0.oy; drag=pd.pending; drag.held=true;
-      try{ navigator.vibrate?.(35); }catch(_){}; toast('Jetzt ziehen zum Verschieben'); draw(); }, 450);
+      try{ navigator.vibrate?.(35); }catch(_){}; toast('Jetzt ziehen zum Verschieben'); draw(); }, 800);
   }
 });
 cv.addEventListener('pointermove', e=>{
