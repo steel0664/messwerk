@@ -1153,6 +1153,12 @@ $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
+  if (a==='lvWall'){ const r=lvlRoom(s.el); if(!r) return; pushHist(); const i=+e.target.dataset.i, sts=lvlStairs(s.el);
+    const [p1,p2]=segPts(r,i), L=Math.hypot(p2.x-p1.x,p2.y-p1.y)/(roomPPM(r)||objPPM(s.el));
+    if (s.el.w > L+0.001){ toast('Hinweis: Die Zwischendecke ist breiter als Wand '+(i+1)+' ('+fmt(L)+') – Breite auf die Wandlänge gesetzt'); s.el.w=Math.round(L*100)/100; }
+    s.el.pts=[{x:(p1.x+p2.x)/2, y:(p1.y+p2.y)/2}]; objToWall(s.el,true,{r,i});
+    sts.forEach(({st,mode})=>{ if (mode==='hole') stairThrough(st,s.el); else stairAttach(st,s.el); });
+    save(); renderPanel(); draw(); toast('Zwischendecke an Wand '+(i+1)+' gesetzt'+(sts.length?' – Treppe mitgenommen':'')); return; }
   if (a==='lform'){ pushHist(); if (e.target.dataset.v==='L'){ s.el.lform='L'; s.el.lcw ??= Math.round(s.el.w*50)/100; s.el.lcd ??= Math.round(s.el.d*50)/100; railDefault(s.el); } else { delete s.el.lform; s.el.rail={front:true}; delete s.el.railN; } save(); renderPanel(); draw(); return; }
   if (a==='lcorner'){ pushHist(); s.el.lcorner=e.target.dataset.v; railDefault(s.el); save(); renderPanel(); draw(); return; }
   if (a==='lch'){ pushHist(); const v=e.target.dataset.v, P=lvlPoly({...s.el,lch:0}); const mx=Math.max(s.el.lcw??s.el.w/2, s.el.lcd??s.el.d/2);
@@ -1293,6 +1299,20 @@ function lvlHoles(lv){
     return [{pts, rails:[false,true,true,true].map((r,i)=>r && !onB(pts[i],pts[(i+1)%4])), st}];   // oben (Austritt) offen
   });
 }
+function lvlRoom(lv){ return SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(lv.pts[0],x.pts)); }
+function lvlWall(lv){   // an welcher Wand liegt die Rückseite der Zwischendecke?
+  const r=lvlRoom(lv); if(!r) return -1; const ppm=objPPM(lv), a=(lv.rot||0)*Math.PI/180, c=lv.pts[0], hd=(lv.d||1)/2*ppm;
+  const bm={x:c.x+hd*Math.sin(a), y:c.y-hd*Math.cos(a)}; let bi=-1, bd=1e9;
+  r.pts.forEach((_,i)=>{ const [p1,p2]=segPts(r,i), d=distSeg(bm,p1,p2); if (d<bd){ bd=d; bi=i; } }); return bd<0.25*ppm ? bi : -1;
+}
+function lvlStairs(lv){   // Treppen, die zu dieser Zwischendecke gehören (an einer Kante oder durch ein Loch)
+  const P=lvlPoly(lv), ppm=objPPM(lv), a0=(lv.rot||0)*Math.PI/180, top=lvlTop(lv);
+  return SK().els.filter(st=>['treppe','wendel'].includes(lvlOf(st)) && Math.abs((st.h||0)-top)<0.3).map(st=>{
+    const dx=(st.pts[0].x-lv.pts[0].x)/ppm, dy=(st.pts[0].y-lv.pts[0].y)/ppm, cx=dx*Math.cos(a0)+dy*Math.sin(a0), cz=-dx*Math.sin(a0)+dy*Math.cos(a0);
+    const ar=((st.rot||0)-(lv.rot||0))*Math.PI/180, k=lvlOf(st), w=st.w||0.8, d=k==='wendel'?w:(st.d||3), ex=stairExit(k,w,d), x=cx+ex.x*Math.cos(ar)-ex.z*Math.sin(ar), z=cz+ex.x*Math.sin(ar)+ex.z*Math.cos(ar);
+    const ed=Math.min(...P.map((A,i)=>{ const B=P[(i+1)%P.length]; return distSeg({x,y:z},{x:A[0],y:A[1]},{x:B[0],y:B[1]}); }));
+    return ed<0.3 ? {st, mode:'edge'} : inPolyL(x,z,P) ? {st, mode:'hole'} : null; }).filter(Boolean);
+}
 function railFix(el){ if (el.lform==='L' && el.railN!==lvlPoly(el).length) railDefault(el); }
 function stairSteps(el){ const H=el.h||2.4, wd=lvlOf(el)==='wendel', n=Math.max(wd?3:2,Math.round(H/(wd?0.19:0.18))); return {n, rise:H/n, go: wd?null:(el.d||3)/n}; }
 function stFit(st, lv){ st.h=Math.round(lvlTop(lv)*100)/100; if (lvlOf(st)!=='wendel'){ const n=Math.max(2,Math.round(st.h/0.18)); st.d=Math.round(n*0.26*100)/100; } }
@@ -1342,6 +1362,9 @@ function lvlPanel(el){
       <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
       <div class="row" style="margin-top:4px"><span class="muted">Geländer:</span>${isL ? railKeys(el).map((k,i)=>sb(k,'Kante '+(i+1))).join('') : sb('front','vorne')+sb('left','links')+sb('right','rechts')+sb('back','hinten')}</div>
       ${isL?'<p class="muted" style="margin:2px 0">Die Kanten-Nummern stehen in der Skizze an der ausgewählten Zwischendecke.</p>':''}
+      ${(()=>{ const r=lvlRoom(el); if(!r) return ''; const cur=lvlWall(el);
+        return `<div class="row" style="margin-top:4px"><span class="muted">Verbunden mit:</span>${r.pts.map((_,i)=>`<button class="b sm${cur===i?' p':''}" data-a="lvWall" data-i="${i}">Wand ${i+1}${r.vals[i]!=null?' ('+fmt(r.vals[i])+')':''}</button>`).join('')}</div>
+          <p class="muted" style="margin:2px 0">Die Rückseite der Zwischendecke liegt an dieser Wand. Welche Wand welche Nummer hat, siehst du, wenn du im Raum eine Wand antippst. Angelegte Treppen wandern mit.</p>`; })()}
       <div class="row" style="margin-top:4px"><button class="b sm${el.posts!==false?' p':''}" data-a="posts">Stützen vorne</button><button class="b sm" data-a="toWall">🧲 An nächste Wand</button><button class="b sm p" data-a="addStair" data-v="treppe">🪜 + Treppe</button><button class="b sm" data-a="addStair" data-v="wendel">🌀 + Wendeltreppe</button></div>
       <p class="muted" style="margin:2px 0">Die dicke Kante ist vorne. An der Stelle, wo eine Treppe oben ankommt, lässt das Geländer automatisch eine Lücke. Möbel oben: Möbel auf die Fläche ziehen und „⬆ Auf die Zwischendecke“ tippen.</p>
       ${col}${rot}`; }
@@ -1363,13 +1386,13 @@ function ceilAt(p){
 const isCeil = el => el.mount==='ceil';
 const lampZ = el => Math.max(0, ceilAt(el.pts[0]) - (el.hang||0) - (el.h||0.1));
 // Objekt mit der Rückseite an die nächste Wand stellen (Vorderseite zeigt in den Raum)
-function objToWall(el, quiet){
+function objToWall(el, quiet, only){   // only={r,i}: genau an diese Wand
   const c=el.pts[0]; let best=null;
-  for (const r of SK().els){ if(r.type!=='poly'||!r.closed) continue; const n=r.pts.length;
-    for (let i=0;i<n;i++){ const [a,b]=segPts(r,i), dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy||1, t=Math.max(0,Math.min(1,((c.x-a.x)*dx+(c.y-a.y)*dy)/L2));
+  for (const r of SK().els){ if(r.type!=='poly'||!r.closed) continue; if (only && r!==only.r) continue; const n=r.pts.length;
+    for (let i=0;i<n;i++){ if (only && i!==only.i) continue; const [a,b]=segPts(r,i), dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy||1, t=Math.max(0,Math.min(1,((c.x-a.x)*dx+(c.y-a.y)*dy)/L2));
       const q={x:a.x+dx*t,y:a.y+dy*t}, dist=Math.hypot(c.x-q.x,c.y-q.y); if(!best||dist<best.dist) best={r,i,q,t,dist}; } }
   if (!best) return false;
-  const ppm=roomPPM(best.r)||SK().ppm||60; if (best.dist > Math.max(1.5*ppm, 80)) { if(!quiet) return false; return false; }
+  const ppm=roomPPM(best.r)||SK().ppm||60; if (!only && best.dist > Math.max(1.5*ppm, 80)) { if(!quiet) return false; return false; }
   const nin=inNormal(best.r,best.i), [a,b]=segPts(best.r,best.i), Lp=Math.hypot(b.x-a.x,b.y-a.y), hw=(el.w||0.5)*ppm/2;
   const t=Math.max(Math.min(best.t, 1-hw/Lp), hw/Lp), q={x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t};
   el.rot = ((Math.atan2(-nin.x, nin.y)*180/Math.PI)%360+360)%360;
