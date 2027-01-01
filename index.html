@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 i)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 j)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -668,7 +668,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 i)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 j)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -922,7 +922,9 @@ cv.addEventListener('pointerdown', e=>{
       draw(); }, 800);
   }
   else if (skTool==='select'){
-    skSelected = hitTest(p); renderPanel(skSelected?.type==='room' || skSelected?.type==='open'); draw();
+    const prevSel=skSelected, under=objHitsAt(p), pi=prevSel?.type==='obj' ? under.indexOf(prevSel.el) : -1;
+    let cyc=null; if (pi>=0 && under.length>1) cyc=under[(pi+1)%under.length];   // nochmal antippen = nächstes Objekt darunter
+    skSelected = pi>=0 ? prevSel : hitTest(p); renderPanel(skSelected?.type==='room' || skSelected?.type==='open'); draw();
     if (skSelected?.corner!=null && skSelected.el.varH) markFocus($('#skPanel [data-k=ch'+skSelected.corner+']'));
     else if (skSelected?.corner!=null && skSelected.el.useAng) $('#skPanel [data-k=ang'+skSelected.corner+']')?.scrollIntoView({block:'center'});
     let mv=null;
@@ -935,7 +937,7 @@ cv.addEventListener('pointerdown', e=>{
       mv={mode:'move', start:p, moved:false, items:all.map(e=>({e, orig:JSON.parse(JSON.stringify(e.pts))}))};
     }
     // Ziehen bewegt die Ansicht; erst nach langem Drücken (ohne Bewegen) wird das Angetippte verschoben
-    const pd={mode:'pan', c0:cvPt(e), o0:{...view}, pending:(mv && !skLock)?mv:null}; drag=pd;
+    const pd={mode:'pan', c0:cvPt(e), o0:{...view}, pending:(mv && !skLock)?mv:null, cyc}; drag=pd;
     if (pd.pending) setTimeout(()=>{ if (drag!==pd || pd.panned) return; view.ox=pd.o0.ox; view.oy=pd.o0.oy; drag=pd.pending; drag.held=true;
       try{ navigator.vibrate?.(35); }catch(_){}; toast('Jetzt ziehen zum Verschieben'); draw(); }, 800);
   }
@@ -967,6 +969,7 @@ function ptrEnd(e){
     if (Math.hypot(a.x-b.x,a.y-b.y)<10*scale()){ SK().els.pop(); dropHist(); }
     else { skSelected={type:'line',el:drag.el}; renderPanel(); }
   }
+  if (drag?.mode==='pan' && drag.cyc && !drag.panned){ skSelected={type:'obj',el:drag.cyc}; renderPanel(); toast('„'+(drag.cyc.name||'Objekt')+'“ ausgewählt – nochmal tippen für das nächste'); }
   if (drag?.mode==='pan' && drag.ms && !drag.panned && drag.ms.k && !drag.ms.added){ MS.set=MS.set.filter(x=>x!==drag.ms.k); renderPanel(); }   // nochmal antippen = abwählen
   if (drag?.mode==='rect'){ const x0=Math.min(drag.a.x,drag.b.x), x1=Math.max(drag.a.x,drag.b.x), y0=Math.min(drag.a.y,drag.b.y), y1=Math.max(drag.a.y,drag.b.y), inR=q=>q.x>=x0&&q.x<=x1&&q.y>=y0&&q.y<=y1;
     SK().els.forEach(o=>{ const q=o.type==='obj'?[o.pts[0]]:o.pts; if ((o.type==='obj'||o.type==='text'||o.type==='line'||(o.type==='poly'&&o.closed)) && q.every(inR) && !MS.set.includes(o)) MS.set.push(o); }); renderPanel(); }
@@ -1013,6 +1016,9 @@ $('#skRedo').onclick = ()=> undoStep(false, true);
 document.addEventListener('keydown', e=>{ if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && activeTab==='sketch' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ e.preventDefault(); undoStep(false, e.shiftKey); }
   if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='y' && activeTab==='sketch' && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ e.preventDefault(); undoStep(false, true); } });
 
+function objHitsAt(p){   // alle Objekte unter dem Finger: oberstes (höchste Unterkante) zuerst, Zwischendecken zuletzt
+  const els=SK().els, L=[]; els.forEach((el,k)=>{ if(el.type==='obj' && inPoly(p,lvlPx(el))) L.push([el,k]); });
+  return L.sort((A,B)=>((lvlOf(A[0])==='ebene')-(lvlOf(B[0])==='ebene')) || ((B[0].z||0)-(A[0].z||0)) || (B[1]-A[1])).map(x=>x[0]); }
 function hitTest(p){
   const R=12*scale(), els=SK().els;
   for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type!=='poly'||!el.closed) continue;
@@ -1025,7 +1031,7 @@ function hitTest(p){
     else if (el.type==='line'){ if(distSeg(p,el.pts[0],el.pts[1])<R) return {type:'line',el}; }
     else if (el.type==='poly'){ const n=el.pts.length, segs=el.closed?n:n-1; for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i); if(distSeg(p,a,b)<R) return {type:'seg',el,i}; } }
   }
-  for (const pass of [0,1]) for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='obj' && (lvlOf(el)==='ebene')===!!pass && inPoly(p,lvlPx(el))) return {type:'obj',el}; }
+  { const L=objHitsAt(p); if (L.length) return {type:'obj',el:L[0]}; }
   for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='poly' && el.closed && inPoly(p,el.pts)) return {type:'room',el}; }
   return null;
 }
@@ -1239,6 +1245,8 @@ $('#skPanel').addEventListener('click', e=>{
     save(); renderPanel(); draw(); return; }
   if (a==='bauRound'){ pushHist(); if (e.target.dataset.v==='1') s.el.round=true; else delete s.el.round; save(); renderPanel(); draw(); return; }
   if (a==='bauFit'){ pushHist(); bauFit(s.el); save(); renderPanel(); draw(); toast(furnOf(s.el)==='stuetze'?'Stütze reicht jetzt bis '+fmt(s.el.h):'Balken-Unterkante jetzt auf '+fmt(s.el.z)); return; }
+  if (a==='selId'){ const o=SK().els.find(x=>x.id===e.target.dataset.id); if(!o) return; skSelected={type:'obj',el:o}; renderPanel(); draw(); return; }
+  if (a==='objPost'){ const o=SK().els.find(x=>x.id===e.target.dataset.id); if(!o) return; pushHist(); objToPost(s.el,o); save(); renderPanel(); draw(); toast('An „'+(o.name||'Objekt')+'“ ausgerichtet'); return; }
   if (a==='stackOn'){ const b=SK().els.find(x=>x.id===e.target.dataset.id); if(!b) return; pushHist(); s.el.on=b.id; s.el.z=(b.z||0)+(b.h||0); stackSnap(s.el,b); save(); renderPanel(); draw(); toast('Steht jetzt auf „'+(b.name||'Objekt')+'“ und wandert mit'); return; }
   if (a==='stackOff'){ pushHist(); delete s.el.on; delete s.el.onS; save(); renderPanel(); draw(); toast('Verbindung gelöst'); return; }
   if (a==='objLvl'){ const lv=SK().els.find(x=>x.id===e.target.dataset.lv); if(!lv) return; pushHist(); const i=+e.target.dataset.i; objToWallI(s.el,{type:'poly',closed:true,pts:lvlPx(lv),vals:[]},i); save(); renderPanel(); draw(); toast('An Kante '+(i+1)+' der Zwischendecke ausgerichtet'); return; }
@@ -1571,6 +1579,15 @@ function objToWallI(el, r, i){   // an genau diese Wand; Treppen mit der Längss
     el.rot=((base+(dir>0?90:-90))%360+360)%360; } else el.rot=(base%360+360)%360;
   el.pts=[{x:a.x+dx*t+nin.x*depth*ppm/2, y:a.y+dy*t+nin.y*depth*ppm/2}];
 }
+function objToPost(el, post){   // Rückseite an die zugewandte Seite einer Stütze / eines Balkens
+  const q=objCorners(post), c=el.pts[0], ppm=objPPM(el); let bi=0, bd=1e9; q.forEach((A,i)=>{ const d=distSeg(c,A,q[(i+1)%4]); if(d<bd){ bd=d; bi=i; } });
+  const A=q[bi], B=q[(bi+1)%4], pc=post.pts[0], L=Math.hypot(B.x-A.x,B.y-A.y)||1; let n={x:-(B.y-A.y)/L, y:(B.x-A.x)/L}; const m={x:(A.x+B.x)/2,y:(A.y+B.y)/2}; if ((m.x-pc.x)*n.x+(m.y-pc.y)*n.y<0) n={x:-n.x,y:-n.y};
+  const t=Math.max(0,Math.min(1,((c.x-A.x)*(B.x-A.x)+(c.y-A.y)*(B.y-A.y))/(L*L))), f={x:A.x+(B.x-A.x)*t, y:A.y+(B.y-A.y)*t};
+  el.rot=((Math.atan2(-n.x,n.y)*180/Math.PI)%360+360)%360; el.pts=[{x:f.x+n.x*(el.d||0.1)*ppm/2, y:f.y+n.y*(el.d||0.1)*ppm/2}]; }
+function postRow(el){ if (lvlOf(el) || isCeil(el) || ['stuetze','balken'].includes(furnOf(el))) return ''; const ppm=objPPM(el), c=el.pts[0];
+  const P=SK().els.filter(o=>o.type==='obj' && ['stuetze','balken'].includes(furnOf(o)) && Math.min(...objCorners(o).map((A,i,q)=>distSeg(c,A,q[(i+1)%4]))) < 2*ppm);
+  if (!P.length) return '';
+  return `<div class="row" style="margin-top:4px"><span class="muted">An Stütze/Balken:</span>${P.map(o=>`<button class="b sm" data-a="objPost" data-id="${o.id}">${furnOf(o)==='balken'?'➖':'🪵'} ${esc(o.name||'Objekt')} (${fmt(Math.hypot(o.pts[0].x-c.x,o.pts[0].y-c.y)/ppm)})</button>`).join('')}</div>`; }
 function lvlOver(el){ return lvlOf(el) ? null : SK().els.find(lv=>lvlOf(lv)==='ebene' && inPoly(el.pts[0], lvlPx(lv))); }
 function lvlEdgeRow(el){ const lv=lvlOver(el); if(!lv) return ''; const q=lvlPx(lv), tol=0.04*objPPM(el), oc=objCorners(el);
   const cur=q.map((A,i)=>{ const B=q[(i+1)%q.length]; return oc.some((C,k)=>{ const D=oc[(k+1)%4]; return distSeg(C,A,B)<tol && distSeg(D,A,B)<tol; }); });
@@ -1578,7 +1595,7 @@ function lvlEdgeRow(el){ const lv=lvlOver(el); if(!lv) return ''; const q=lvlPx(
     <p class="muted" style="margin:2px 0">Richtet das Objekt mit der Rückseite an einer Kante der Zwischendecke aus (${onLvl(el)?'oben auf der Fläche':'darunter'}). Die Kanten-Nummern siehst du, wenn du die Zwischendecke antippst.</p>`; }
 function wallRow(el){ const r=objRoom(el); if(!r) return ''; const cur=objWalls(el), st=['treppe','wendel'].includes(lvlOf(el));
   return `<div class="row" style="margin-top:4px"><span class="muted">An Wand:</span>${r.pts.map((_,i)=>`<button class="b sm${cur.includes(i)?' p':''}" data-a="objWall" data-i="${i}">Wand ${i+1}${r.vals[i]!=null?' ('+fmt(r.vals[i])+')':''}</button>`).join('')}${st&&lvlOf(el)==='treppe'?'<button class="b sm" data-a="stFlip">⇅ Laufrichtung umdrehen</button>':''}</div>
-    ${st?'':lvlEdgeRow(el)}
+    ${st?'':lvlEdgeRow(el)+postRow(el)}
     <p class="muted" style="margin:2px 0">${st?'Die Treppe liegt mit einer Längsseite an der gewählten Wand (grün).':'Die Rückseite liegt an der gewählten Wand (grün).'} Entlang der Wand kannst du sie danach noch verschieben.</p>`; }
 
 // Abstände der Objekt-Außenkanten zu den Wänden (je Seite: Strahl von der Kantenmitte nach außen)
@@ -1606,9 +1623,10 @@ function stackSync(){ const els=SK()?.els; if(!els) return;
 const stackKids=el=>{ const out=[], q=[el.id]; while(q.length){ const id=q.shift(); SK().els.forEach(o=>{ if(o.on===id && !out.includes(o)){ out.push(o); q.push(o.id); } }); } return out; };
 function stackTargets(el){ const kids=stackKids(el); return SK().els.filter(o=>o!==el && o.type==='obj' && !isCeil(o) && !lvlOf(o) && !kids.includes(o) && inPoly(el.pts[0], objCorners(o))); }
 function stackRow(el){ if (isCeil(el) || lvlOf(el)) return ''; const b=el.on && SK().els.find(x=>x.id===el.on);
-  if (b) return `<div class="row" style="margin-top:4px"><span class="muted">🔗 Steht auf „${esc(b.name||'Objekt')}“ – wandert mit</span><button class="b sm" data-a="stackOff">Lösen</button></div>`;
-  const T=stackTargets(el); if(!T.length) return '';
-  return `<div class="row" style="margin-top:4px"><span class="muted">Stellen auf:</span>${T.map(o=>`<button class="b sm" data-a="stackOn" data-id="${o.id}">⬆ ${esc(o.name||'Objekt')}</button>`).join('')}</div>`; }
+  const kids=SK().els.filter(o=>o.on===el.id), kr=kids.length?`<div class="row" style="margin-top:4px"><span class="muted">Obendrauf:</span>${kids.map(o=>`<button class="b sm" data-a="selId" data-id="${o.id}">👆 ${esc(o.name||'Objekt')}</button>`).join('')}</div>`:'';
+  if (b) return `<div class="row" style="margin-top:4px"><span class="muted">🔗 Steht auf „${esc(b.name||'Objekt')}“ – wandert mit</span><button class="b sm" data-a="selId" data-id="${b.id}">👆 ${esc(b.name||'Objekt')} auswählen</button><button class="b sm" data-a="stackOff">Lösen</button></div>`+kr;
+  const T=stackTargets(el); if(!T.length) return kr;
+  return `<div class="row" style="margin-top:4px"><span class="muted">Stellen auf:</span>${T.map(o=>`<button class="b sm" data-a="stackOn" data-id="${o.id}">⬆ ${esc(o.name||'Objekt')}</button>`).join('')}</div>`+kr; }
 function onLvl(el){ const lv=levelUnder(el); return lv && lvlOf(el)!=='ebene' && (el.z||0) >= lvlTop(lv)-0.005 ? lv : null; }
 function zField(el){ const b=el.on && SK().els.find(x=>x.id===el.on); if (b) return numField('Höhe über „'+esc(b.name||'Objekt')+'“ (Unterkante)','objzO',(el.z||0)-(b.z||0)-(b.h||0));
   const lv=onLvl(el); return lv ? numField('Höhe über der Zwischendecke (Unterkante)','objzL',(el.z||0)-lvlTop(lv))+`<p class="muted" style="margin:0 0 4px">Steht auf der Zwischendecke (Boden oben auf ${fmt(lvlTop(lv))}) – gemessen ab deren Boden.</p>` : numField('Höhe über Boden (Unterkante)','objz',el.z||0); }
