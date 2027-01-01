@@ -1037,7 +1037,10 @@ function renderPanel(focusFirst){
     h=`<b>🧱 Wand ${s.i+1}</b> <span class="muted">· ${esc(s.el.name||'Raum')}</span>
       ${numField('Länge','seg',s.el.vals[s.i])}
       <label class="pf chk"><input type="checkbox" data-k="slope" ${sl?'checked':''}><span>Dachschräge an dieser Wand</span></label>
-      ${sl? numField('Kniestockhöhe (Wandhöhe bis Schräge)','knee',sl.k)+numField('Tiefe der Schräge (waagerecht, von Wand bis volle Höhe)','depth',sl.d) : ''}
+      ${sl? numField('Kniestockhöhe (Wandhöhe bis Schräge)','knee',sl.k)
+          +numField('Abstand von der Wand (waagerechte Decke in Kniestockhöhe, bis die Schräge beginnt)','soff',sl.o||0)
+          +numField(sl.o>0?'Tiefe der Schräge (waagerecht, vom Beginn der Schräge bis volle Höhe)':'Tiefe der Schräge (waagerecht, von Wand bis volle Höhe)','depth',sl.d)
+          +(sl.o>0?'<p class="muted" style="margin:2px 0">Von der Wand aus: erst '+fmt(sl.o)+' waagerecht auf '+(sl.k!=null?fmt(sl.k):'Kniestockhöhe')+', dann steigt die Schräge.</p>':'') : ''}
       <div class="row" style="margin-top:4px"><button class="b sm" data-a="addDoor">🚪 + Tür</button><button class="b sm" data-a="addWin">🪟 + Fenster</button>${s.el.closed?'<button class="b sm" data-a="room">🏠 Raum / Höhe</button>':''}</div>
       <div class="row" style="margin-top:4px"><button class="b sm p" data-a="wall">📐 Wandansicht (Höhen &amp; Schrägen zeichnen)</button></div>
       ${(()=>{ const w=wallAreas(s.el)[s.i]; return w&&w.gross!=null ? `<p style="margin:6px 0 2px">Wandfläche brutto <b>${fmt(w.gross,'area')}</b>${w.oa>0?` · Öffnungen ${fmt(w.oa,'area')} · netto <b>${fmt(w.net,'area')}</b>`:''}</p>` : ''; })()}
@@ -1099,6 +1102,7 @@ function applyPanel(inp){
     case 'seg': s.el.vals[s.i]=num; break;
     case 'knee': s.el.slopes[s.i].k=num; break;
     case 'depth': s.el.slopes[s.i].d=num; break;
+    case 'soff': if (num>0) s.el.slopes[s.i].o=num; else delete s.el.slopes[s.i].o; break;
     case 'name': s.el.name=inp.value; break;
     case 'height': s.el.height=num; break;
     case (k.match(/^ch\d+$/)||{})[0]: (s.el.ch ||= {})[+k.slice(2)]=num; break;
@@ -1486,10 +1490,11 @@ function simplifyProf(pts){   // doppelte und auf einer Linie liegende Punkte en
     if (Math.abs((b.u-a.u)*(c.h-a.h)-(c.u-a.u)*(b.h-a.h))>1e-6) out.push(b); }
   out.push(pts[pts.length-1]); return out;
 }
-function lineMin(fs,L){   // Unterkante mehrerer Geraden h=a+b·u auf [0,L]
-  const xs=new Set([0,L]);
-  for (let p=0;p<fs.length;p++) for (let q=p+1;q<fs.length;q++){ const db=fs[p].b-fs[q].b; if(Math.abs(db)>1e-12){ const u=(fs[q].a-fs[p].a)/db; if(u>1e-6&&u<L-1e-6) xs.add(u); } }
-  return simplifyProf([...xs].sort((x,y)=>x-y).map(u=>({u, h:Math.max(0,Math.min(...fs.map(f=>f.a+f.b*u)))})));
+function lineMin(fs,L){   // Unterkante mehrerer Geraden h=a+b·u auf [0,L]; mit lo: Gerade nach unten auf lo begrenzt (Schräge mit Abstand zur Wand)
+  const xs=new Set([0,L]), ls=fs.flatMap(f=>f.lo!=null?[f,{a:f.lo,b:0}]:[f]);
+  for (let p=0;p<ls.length;p++) for (let q=p+1;q<ls.length;q++){ const db=ls[p].b-ls[q].b; if(Math.abs(db)>1e-12){ const u=(ls[q].a-ls[p].a)/db; if(u>1e-6&&u<L-1e-6) xs.add(u); } }
+  const v=(f,u)=>{ const h=f.a+f.b*u; return f.lo!=null ? Math.max(f.lo,h) : h; };
+  return simplifyProf([...xs].sort((x,y)=>x-y).map(u=>({u, h:Math.max(0,Math.min(...fs.map(f=>v(f,u))))})));
 }
 // volle Raumhöhe gegenüber einer Schräge an Wand i: höchste Eckhöhe der Ecken, die nicht an Wand i liegen
 function fullH(el,i){
@@ -1507,8 +1512,8 @@ function defaultProfile(el,i){   // aus Raumdaten: Eckhöhen, Kniestock dieser W
   const fa = sp ? (sn ? fullH(el,i) : hb) : ha, fb = sn ? (sp ? fullH(el,i) : ha) : hb;
   const base=u=>fa+(fb-fa)*u/L, fs=[{a:fa,b:(fb-fa)/L}];
   const own=sl[i]; if (own && own.k!=null) fs.push({a:Math.min(own.k,(ha+hb)/2), b:0});
-  if (sp){ const k=Math.min(sp.k,ha); fs.push({a:k, b:(base(sp.d)-k)/sp.d}); }
-  if (sn){ const k=Math.min(sn.k,hb), b=-(base(L-sn.d)-k)/sn.d; fs.push({a:k-b*L, b}); }
+  if (sp){ const k=Math.min(sp.k,ha), o=sp.o||0, b=(base(o+sp.d)-k)/sp.d; fs.push(o>0?{a:k-b*o, b, lo:k}:{a:k, b}); }
+  if (sn){ const k=Math.min(sn.k,hb), o=sn.o||0, b=-(base(L-o-sn.d)-k)/sn.d; fs.push(o>0?{a:k-b*(L-o), b, lo:k}:{a:k-b*L, b}); }
   return lineMin(fs,L);
 }
 function wallProfile(el,i){
@@ -1546,9 +1551,10 @@ function roomCalc(el){
     wall+=profArea(wallProfile(el,i));   // Wandform (Trapez, Kniestock, Giebel neben Schrägen oder selbst gezeichnet)
     if (!s) continue;
     if (s.k==null||s.d==null){ ok=false; continue; }
-    const k=Math.min(s.k,hw), d=s.d, dh=hw-k;
-    slopeArea+=L*Math.hypot(d,dh); volRed+=L*d*dh/2; proj+=L*d;
+    const k=Math.min(s.k,hw), d=s.d, dh=hw-k, o=s.o||0;   // o: waagerechte niedrige Decke zwischen Wand und Schräge
+    slopeArea+=L*Math.hypot(d,dh); volRed+=L*(d*dh/2+o*dh); proj+=L*(d+o);
     // Wohnfläche: Bereiche < 1 m Höhe zählen nicht, 1–2 m zur Hälfte
+    if (o>0 && k<2) wfRed+=L*o*(k<1?1:0.5);
     if (dh>0){ const x1=Math.max(0,Math.min(d,(1-k)/dh*d)), x2=Math.max(0,Math.min(d,(2-k)/dh*d)); wfRed+=L*(x1+0.5*(x2-x1)); }
   }
   if (!ok) return r;
@@ -1721,12 +1727,13 @@ function drawRoom(el,sc,tf=1){
   if (el.closed){ ctx.beginPath(); el.pts.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y)); ctx.closePath(); ctx.fillStyle=roomSel?'rgba(230,126,34,.14)':'rgba(15,122,92,.08)'; ctx.fill(); }
   // Dachschrägen: gestrichelte Linie dort, wo die volle Raumhöhe erreicht ist, dazwischen Schraffur
   Object.entries(el.slopes||{}).forEach(([i,sl])=>{
-    i=+i; if(i>=segs) return; const [a,b]=segPts(el,i), nv=inNormal(el,i), off=(sl.d!=null&&ppm)? sl.d*ppm : 30*sc, len=Math.hypot(b.x-a.x,b.y-a.y);
+    i=+i; if(i>=segs) return; const [a,b]=segPts(el,i), nv=inNormal(el,i), o0=(sl.o&&ppm)? sl.o*ppm : 0, off=((sl.d!=null&&ppm)? sl.d*ppm : 30*sc)+o0, len=Math.hypot(b.x-a.x,b.y-a.y);
+    if (o0>0){ ctx.save(); ctx.strokeStyle='rgba(142,90,43,.7)'; ctx.lineWidth=1.2*sc; ctx.setLineDash([3*sc,4*sc]); ctx.beginPath(); ctx.moveTo(a.x+nv.x*o0,a.y+nv.y*o0); ctx.lineTo(b.x+nv.x*o0,b.y+nv.y*o0); ctx.stroke(); ctx.restore(); }
     ctx.save(); ctx.strokeStyle='rgba(142,90,43,.45)'; ctx.lineWidth=1*sc;
     for(let u=8*sc; u<len; u+=14*sc){ const px=a.x+(b.x-a.x)*u/len, py=a.y+(b.y-a.y)*u/len; ctx.beginPath(); ctx.moveTo(px+nv.x*4*sc,py+nv.y*4*sc); ctx.lineTo(px+nv.x*off,py+nv.y*off); ctx.stroke(); }
     ctx.strokeStyle='#8e5a2b'; ctx.lineWidth=2*sc; ctx.setLineDash([9*sc,6*sc]);
     ctx.beginPath(); ctx.moveTo(a.x+nv.x*off,a.y+nv.y*off); ctx.lineTo(b.x+nv.x*off,b.y+nv.y*off); ctx.stroke(); ctx.restore();
-    label((a.x+b.x)/2+nv.x*Math.max(off/2,22*sc),(a.y+b.y)/2+nv.y*Math.max(off/2,22*sc),'Schräge'+(sl.k!=null?' · Kniestock '+fmt(sl.k):''),'#8e5a2b',sc*0.8*tf);
+    label((a.x+b.x)/2+nv.x*Math.max(off/2,22*sc),(a.y+b.y)/2+nv.y*Math.max(off/2,22*sc),'Schräge'+(sl.k!=null?' · Kniestock '+fmt(sl.k):'')+(sl.o?' · ab '+fmt(sl.o):''),'#8e5a2b',sc*0.8*tf);
   });
   // Wandmaße außen an die Wand, damit sie nicht mit Türen/Fenstern/Raumdaten kollidieren
   for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i), nv=el.closed?inNormal(el,i):{x:0,y:0}; dimLine(a,b,el.vals[i],'',skSelected?.el===el&&skSelected.type==='seg'&&skSelected.i===i,sc,true,el.closed?{x:-nv.x,y:-nv.y}:null,tf*(el.fsw?.[i]||1)); }
@@ -2273,7 +2280,10 @@ function build3D(){
       });
       // Dachschräge als geneigte Fläche
       if (n!==4 && sl && sl.k!=null && sl.d!=null){   // bei 4 Wänden entsteht die Schräge aus den Wandformen (Deckenfläche unten)
-        const k=Math.min(sl.k,hw), d=sl.d*1, q=[[a.x,k,a.z],[b.x,k,b.z],[b.x+nin.x*d,hw,b.z+nin.y*d],[a.x+nin.x*d,hw,a.z+nin.y*d]];
+        const k=Math.min(sl.k,hw), o=sl.o||0, d=sl.d*1, A2={x:a.x+nin.x*o, z:a.z+nin.y*o}, B2={x:b.x+nin.x*o, z:b.z+nin.y*o};
+        if (o>0){ const fq=[[a.x,k,a.z],[b.x,k,b.z],[B2.x,k,B2.z],[A2.x,k,A2.z]], fg2=new THREE.BufferGeometry(); fg2.setAttribute('position',new THREE.Float32BufferAttribute(fq.flat(),3)); fg2.setIndex([0,1,2,0,2,3]); fg2.computeVertexNormals();
+          fg2.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,L,0,L,o,0,o],2)); g.add(new THREE.Mesh(fg2,texMat(el.surf?.ceil,mat.slope,{x0:0,y0:0,w:L,h:o}))); edges(fg2); }
+        const q=[[A2.x,k,A2.z],[B2.x,k,B2.z],[B2.x+nin.x*d,hw,B2.z+nin.y*d],[A2.x+nin.x*d,hw,A2.z+nin.y*d]];
         const sg=new THREE.BufferGeometry(); sg.setAttribute('position',new THREE.Float32BufferAttribute(q.flat(),3)); sg.setIndex([0,1,2,0,2,3]); sg.computeVertexNormals();
         const sw=Math.hypot(d,hw-k); sg.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,L,0,L,sw,0,sw],2));   // Bildkoordinaten in Metern
         g.add(new THREE.Mesh(sg,texMat(el.surf?.ceil,mat.slope,{x0:0,y0:0,w:L,h:sw}))); edges(sg);
@@ -2283,7 +2293,7 @@ function build3D(){
     else {
     // Decke (ein-/ausblendbar): Fächer über die Ecken mit ihren Deckenhöhen; bei Dachschrägen nur der flache Teil (Näherung: Ecken nach innen versetzt)
     const cpts=pts.map((q,i)=>{ let x=q.x, z=q.z;
-      [ (i-1+n)%n, i ].forEach(w=>{ const sl=el.slopes?.[w]; if(sl&&sl.d!=null){ const nv=inNormal(el,w); x+=nv.x*sl.d; z+=nv.y*sl.d; } });
+      [ (i-1+n)%n, i ].forEach(w=>{ const sl=el.slopes?.[w]; if(sl&&sl.d!=null){ const nv=inNormal(el,w), dd=sl.d+(sl.o||0); x+=nv.x*dd; z+=nv.y*dd; } });
       return [x,hAt(i),z]; });
     const cg=new THREE.BufferGeometry(); cg.setAttribute('position',new THREE.Float32BufferAttribute(cpts.flat(),3));
     const idx=[]; for(let i=1;i<n-1;i++) idx.push(0,i,i+1); cg.setIndex(idx); cg.computeVertexNormals();
