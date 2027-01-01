@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: erst antippen, dann das Ausgewählte ziehen – sonst bewegt Ziehen nur die Ansicht.</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: lange gedrückt halten, bis es kurz vibriert, dann ziehen – sonst bewegt Ziehen nur die Ansicht.</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -667,7 +667,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: erst antippen, dann das Ausgewählte ziehen – sonst bewegt Ziehen nur die Ansicht.'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: lange gedrückt halten, bis es kurz vibriert, dann ziehen – sonst bewegt Ziehen nur die Ansicht.'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -832,7 +832,7 @@ function openingGeom(el,o,ppm){
 let wallChain=null, lastTap=0;
 const ptrs=new Map(); let pinch=null, gestureHist=false;
 function lockUpd(){ const b=$('#skLock'); if(b){ b.textContent=skLock?'🔒 Verschieben gesperrt':'🔓 Verschieben an'; b.classList.toggle('p',skLock); } }
-$('#skLock')?.addEventListener('click',()=>{ skLock=!skLock; localStorage.setItem('messwerk-lock',skLock?'1':'0'); lockUpd(); toast(skLock?'Gesperrt: Antippen wählt nur aus, nichts wird verschoben':'Verschieben an: Ausgewähltes nochmal antippen und ziehen'); });
+$('#skLock')?.addEventListener('click',()=>{ skLock=!skLock; localStorage.setItem('messwerk-lock',skLock?'1':'0'); lockUpd(); toast(skLock?'Gesperrt: Antippen wählt nur aus, nichts wird verschoben':'Verschieben an: lange drücken, dann ziehen'); });
 lockUpd();
 cv.addEventListener('pointerdown', e=>{
   try{ cv.setPointerCapture(e.pointerId); }catch(_){}
@@ -890,21 +890,22 @@ cv.addEventListener('pointerdown', e=>{
     return;
   }
   else if (skTool==='select'){
-    const prev=skSelected, h=hitTest(p);
-    const same = !!(prev && h && prev.type===h.type && prev.el===h.el && prev.i===h.i && prev.o===h.o && prev.corner===h.corner);
-    skSelected = h; renderPanel(skSelected?.type==='room' || skSelected?.type==='open'); draw();
+    skSelected = hitTest(p); renderPanel(skSelected?.type==='room' || skSelected?.type==='open'); draw();
     if (skSelected?.corner!=null && skSelected.el.varH) markFocus($('#skPanel [data-k=ch'+skSelected.corner+']'));
     else if (skSelected?.corner!=null && skSelected.el.useAng) $('#skPanel [data-k=ang'+skSelected.corner+']')?.scrollIntoView({block:'center'});
-    if (skSelected && (!same || skLock)) drag={mode:'pan', c0:cvPt(e), o0:{...view}};   // neu angetippt (oder gesperrt): nur auswählen, Ziehen bewegt die Ansicht
-    else if (skSelected?.type==='open') drag={mode:'open', start:p, moved:false};
+    let mv=null;
+    if (skSelected?.type==='open') mv={mode:'open', start:p, moved:false};
     else if (skSelected){
       // Räume: verbundene (angedockte) Räume und die Möbel darin wandern mit
       const els = skSelected.el.type==='poly' && skSelected.el.closed ? dockGroup(skSelected.el) : [skSelected.el];
       const objs = skSelected.el.type==='poly' ? SK().els.filter(o=>o.type==='obj' && els.some(r=>inPoly(o.pts[0],r.pts))) : [];
       const all=[...els,...objs];
-      drag={mode:'move', start:p, moved:false, items:all.map(e=>({e, orig:JSON.parse(JSON.stringify(e.pts))}))};
+      mv={mode:'move', start:p, moved:false, items:all.map(e=>({e, orig:JSON.parse(JSON.stringify(e.pts))}))};
     }
-    else drag={mode:'pan', c0:cvPt(e), o0:{...view}};   // leere Fläche ziehen = verschieben
+    // Ziehen bewegt die Ansicht; erst nach langem Drücken (ohne Bewegen) wird das Angetippte verschoben
+    const pd={mode:'pan', c0:cvPt(e), o0:{...view}, pending:(mv && !skLock)?mv:null}; drag=pd;
+    if (pd.pending) setTimeout(()=>{ if (drag!==pd || pd.panned) return; view.ox=pd.o0.ox; view.oy=pd.o0.oy; drag=pd.pending; drag.held=true;
+      try{ navigator.vibrate?.(35); }catch(_){}; toast('Jetzt ziehen zum Verschieben'); draw(); }, 450);
   }
 });
 cv.addEventListener('pointermove', e=>{
@@ -914,11 +915,11 @@ cv.addEventListener('pointermove', e=>{
     view.z=z; view.ox=m.x-pinch.wm.x*z; view.oy=m.y-pinch.wm.y*z; updZoom(); draw(); return;
   }
   if(!drag) return;
-  if (drag.mode==='pan'){ const c=cvPt(e); view.ox=drag.o0.ox+c.x-drag.c0.x; view.oy=drag.o0.oy+c.y-drag.c0.y; draw(); return; }
+  if (drag.mode==='pan'){ const c=cvPt(e); if (!drag.panned && Math.hypot(c.x-drag.c0.x,c.y-drag.c0.y) > 10*(cv.width/cv.getBoundingClientRect().width||1)) drag.panned=true; view.ox=drag.o0.ox+c.x-drag.c0.x; view.oy=drag.o0.oy+c.y-drag.c0.y; draw(); return; }
   const p=pos(e);
   if (drag.mode==='new'){ drag.el.pts[1]=snap(p); }
   else {
-    if (!drag.moved && Math.hypot(p.x-drag.start.x,p.y-drag.start.y) < 8*scale()) return;
+    if (!drag.moved && !drag.held && Math.hypot(p.x-drag.start.x,p.y-drag.start.y) < 8*scale()) return;
     if (!drag.moved){ drag.moved=true; pushHist(); gestureHist=true; }
     if (drag.mode==='open'){ const s=skSelected, [a,b]=segPts(s.el,s.o.i); s.o.t=Math.max(0.05,Math.min(0.95,projSeg(p,a,b).t)); }
     else { const dx=p.x-drag.start.x, dy=p.y-drag.start.y; drag.items.forEach(it=>{ it.e.pts=it.orig.map(q=>({x:q.x+dx,y:q.y+dy})); }); }
