@@ -213,7 +213,7 @@
       <button class="b sm hidden" id="cvReset" title="Zeichenfläche auf Standardgröße">↺ Standard</button>
     </div>
     <div class="row" style="margin-top:8px" id="skEdit">
-      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 k)</span>
+      <span class="muted" id="skHint">Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 l)</span>
     </div>
     <div id="skPanel" class="hidden"></div>
     <div id="skRooms"></div>
@@ -668,7 +668,7 @@ const TOOL_HINT = {
   door:'Auf eine Raumwand tippen, um eine Tür einzusetzen.',
   window:'Auf eine Raumwand tippen, um ein Fenster einzusetzen.',
   text:'Auf die Zeichenfläche tippen, um eine Notiz zu setzen. Danach geht es automatisch zurück zu „Auswählen“.',
-  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 k)'};
+  select:'Antippen zum Bearbeiten: Wand (Länge, Dachschräge), Raum-Innenfläche (Name, Raumhöhe), Tür/Fenster, Text. Verschieben: ca. 1 Sekunde gedrückt halten, bis es vibriert und „Jetzt ziehen“ erscheint, dann ziehen – sonst bewegt Ziehen nur die Ansicht. (App-Stand 01.01.2027 l)'};
 function setTool(t){
   skTool=t; wallChain=null;
   document.querySelectorAll('#skTools [data-tool]').forEach(b=>b.classList.toggle('act', b.dataset.tool===t));
@@ -1082,7 +1082,7 @@ function renderPanel(focusFirst){
               +`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(s.el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>`
             : numField('Durchmesser','objw',s.el.w))
           +numField('Höhe der Leuchte','objh',s.el.h)+(s.el.lamp==='pendel'?numField('Abhängung (Pendel von Decke bis Leuchte)','hang',s.el.hang||0):'')
-          +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`
+          +`<p class="muted" style="margin:2px 0">💡 An der Decke (${fmt(ceilAt(s.el.pts[0]))}) · Unterkante ${fmt(lampZ(s.el))} über Boden. Ziehen, um die Leuchte zu verschieben.</p>`+distRow(s.el)
         : numField('Breite','objw',s.el.w)+numField('Tiefe','objd',s.el.d)+numField('Höhe','objh',s.el.h)+zField(s.el)
           +stackRow(s.el)+(['stuetze','balken'].includes(furnOf(s.el))?bauRow(s.el):'')+distRow(s.el)
           +wallRow(s.el)+'<div class="row" style="margin-top:4px"><button class="b sm" data-a="toWall">🧲 An nächste Wand setzen</button>'
@@ -1631,9 +1631,9 @@ function onLvl(el){ const lv=levelUnder(el); return lv && lvlOf(el)!=='ebene' &&
 function zField(el){ const b=el.on && SK().els.find(x=>x.id===el.on); if (b) return numField('Höhe über „'+esc(b.name||'Objekt')+'“ (Unterkante)','objzO',(el.z||0)-(b.z||0)-(b.h||0));
   const lv=onLvl(el); return lv ? numField('Höhe über der Zwischendecke (Unterkante)','objzL',(el.z||0)-lvlTop(lv))+`<p class="muted" style="margin:0 0 4px">Steht auf der Zwischendecke (Boden oben auf ${fmt(lvlTop(lv))}) – gemessen ab deren Boden.</p>` : numField('Höhe über Boden (Unterkante)','objz',el.z||0); }
 // nächstes anderes Objekt in Richtung dir (Strahl ab Mitte c), nur Objekte in ähnlicher Höhe
-function objRayHit(el, c, dir){ const z0=el.z||0, z1=z0+(el.h||0); let best=null;
-  SK().els.forEach(o=>{ if (o===el || o.type!=='obj' || isCeil(o) || lvlOf(o)==='ebene') return; const a0=o.z||0, a1=a0+(o.h||0); if (Math.min(z1,a1)-Math.max(z0,a0) <= 0.01) return;
-    const q=objCorners(o); q.forEach((A,i)=>{ const B=q[(i+1)%q.length], ex=B.x-A.x, ey=B.y-A.y, den=dir.x*ey-dir.y*ex; if(Math.abs(den)<1e-9) return;
+function objRayHit(el, c, dir){ const z0=el.z||0, z1=z0+(el.h||0), top=isCeil(el); let best=null;   // Leuchten: im Grundriss zu allem messen
+  SK().els.forEach(o=>{ if (o===el || o.type!=='obj' || lvlOf(o)==='ebene') return; if (!top){ if (isCeil(o)) return; const a0=o.z||0, a1=a0+(o.h||0); if (Math.min(z1,a1)-Math.max(z0,a0) <= 0.01) return; }
+    const q=objCorners(o); if (inPoly(c,q)) return; q.forEach((A,i)=>{ const B=q[(i+1)%q.length], ex=B.x-A.x, ey=B.y-A.y, den=dir.x*ey-dir.y*ex; if(Math.abs(den)<1e-9) return;
       const t=((A.x-c.x)*ey-(A.y-c.y)*ex)/den, u=((A.x-c.x)*dir.y-(A.y-c.y)*dir.x)/den; if (t>1e-6 && u>=-1e-6 && u<=1+1e-6 && (!best||t<best.t)) best={t,o}; }); });
   return best; }
 function distRow(el){ const D=objDists(el); if(!D.length) return '';
