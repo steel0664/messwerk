@@ -194,7 +194,7 @@
       <button class="b sm" data-tool="window">🪟 Fenster</button>
       <button class="b sm" data-tool="obj">📦 Objekt</button>
       <button class="b sm" data-tool="text">🔤 Text</button>
-      <button class="b sm act" data-tool="select">👆 Auswählen</button><button class="b sm" id="skLock" title="Nichts verschieben">🔓 Verschieben an</button>
+      <button class="b sm act" data-tool="select">👆 Auswählen</button><button class="b sm" id="skMulti" title="Mehrere auswählen">☑ Mehrfachauswahl</button><button class="b sm" id="skLock" title="Nichts verschieben">🔓 Verschieben an</button>
       <button class="b sm" id="skUndo">↶ Rückgängig</button><button class="b sm" id="skRedo">↷ Wiederholen</button>
       <button class="b sm" id="skPng">PNG-Export</button>
       <button class="b sm p" id="sk3d">🧊 3D-Ansicht</button>
@@ -831,6 +831,28 @@ function openingGeom(el,o,ppm){
 /* ---------- Zeichnen per Zeiger ---------- */
 let wallChain=null, lastTap=0;
 const ptrs=new Map(); let pinch=null, gestureHist=false;
+// Mehrfachauswahl
+const MS={on:false, set:[]};
+const msKey=h=>!h||h.type==='open'?null:h.el;
+const msItems=()=>{ const all=new Set(MS.set); MS.set.filter(e=>e.type==='poly'&&e.closed).forEach(r=>SK().els.forEach(o=>{ if(o.type==='obj'&&inPoly(o.pts[0],r.pts)) all.add(o); })); return [...all]; };
+function msToggle(on){ MS.on=on; MS.set=[]; if(on && skSelected && msKey(skSelected)) MS.set.push(msKey(skSelected)); skSelected=null; const b=$('#skMulti'); b.classList.toggle('p',on); renderPanel(); draw(); }
+$('#skMulti').addEventListener('click',()=>msToggle(!MS.on));
+$('#skPanel').addEventListener('click',e=>{ const m=e.target.dataset.m; if(!m||!MS.on) return;
+  const els=SK().els;
+  if (m==='end') return msToggle(false);
+  if (m==='none'){ MS.set=[]; }
+  if (m==='all'){ MS.set=els.filter(x=>x.type==='obj'||x.type==='text'||x.type==='line'); }
+  if (m==='del'){ if(!confirm(MS.set.length+' Teile löschen?')) return; pushHist(); const d=new Set(MS.set); SK().els=els.filter(x=>!d.has(x)); MS.set=[]; save(); }
+  if (m==='copy'){ pushHist(); const its=msItems(), xs=its.flatMap(o=>(o.type==='obj'?objCorners(o):o.pts).map(q=>q.x)), dx=Math.max(...xs)-Math.min(...xs)+0.5*(SK().ppm||60);
+    const cp=its.map(o=>{ const c=JSON.parse(JSON.stringify(o)); c.id=uid(); delete c.dock; (c.openings||[]).forEach(op=>op.id=uid()); c.pts=c.pts.map(q=>({x:q.x+dx,y:q.y})); return c; });
+    SK().els.push(...cp); MS.set=cp.filter((c,i)=>MS.set.includes(its[i])); save(); toast('Kopie rechts daneben eingefügt – lange drücken und ziehen zum Verschieben'); }
+  if (m==='rot'){ pushHist(); const its=msItems(), P=its.flatMap(o=>o.pts), cx=P.reduce((a,q)=>a+q.x,0)/P.length, cy=P.reduce((a,q)=>a+q.y,0)/P.length;
+    its.forEach(o=>{ o.pts=o.pts.map(q=>({x:cx-(q.y-cy), y:cy+(q.x-cx)})); if (o.type==='obj') o.rot=((o.rot||0)+90)%360; }); save(); }
+  renderPanel(); draw(); });
+function msDraw(sc){ if(!MS.on) return; ctx.save(); ctx.strokeStyle='#e0861a'; ctx.lineWidth=2.5*sc; ctx.setLineDash([6*sc,4*sc]);
+  MS.set.forEach(o=>{ const q=o.type==='obj'?objCorners(o):o.pts; const xs=q.map(v=>v.x), ys=q.map(v=>v.y), m=6*sc; ctx.strokeRect(Math.min(...xs)-m,Math.min(...ys)-m,Math.max(...xs)-Math.min(...xs)+2*m,Math.max(...ys)-Math.min(...ys)+2*m); });
+  if (drag?.mode==='rect'){ ctx.strokeStyle='#0f7a5c'; ctx.fillStyle='rgba(15,122,92,.08)'; const a=drag.a,b=drag.b; ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y); ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y); }
+  ctx.restore(); }
 function lockUpd(){ const b=$('#skLock'); if(b){ b.textContent=skLock?'🔒 Verschieben gesperrt':'🔓 Verschieben an'; b.classList.toggle('p',skLock); } }
 $('#skLock')?.addEventListener('click',()=>{ skLock=!skLock; localStorage.setItem('messwerk-lock',skLock?'1':'0'); lockUpd(); toast(skLock?'Gesperrt: Antippen wählt nur aus, nichts wird verschoben':'Verschieben an: lange drücken, dann ziehen'); });
 lockUpd();
@@ -889,6 +911,14 @@ cv.addEventListener('pointerdown', e=>{
     if(t){ pushHist(); const el={id:uid(),type:'text',pts:[p],label:t}; s.els.push(el); skSelected={type:'text',el}; save(); renderPanel(); draw(); }
     return;
   }
+  else if (skTool==='select' && MS.on){
+    const k=msKey(hitTest(p)), pd={mode:'pan', c0:cvPt(e), o0:{...view}, ms:{k, added:false}}; drag=pd;
+    if (k && !MS.set.includes(k)){ MS.set.push(k); pd.ms.added=true; renderPanel(); draw(); }
+    setTimeout(()=>{ if (drag!==pd || pd.panned) return; view.ox=pd.o0.ox; view.oy=pd.o0.oy; try{ navigator.vibrate?.(35); }catch(_){}
+      if (k && !skLock){ drag={mode:'move', start:p, moved:false, held:true, items:msItems().map(e=>({e, orig:JSON.parse(JSON.stringify(e.pts))}))}; toast('Jetzt ziehen – alle '+MS.set.length+' werden verschoben'); }
+      else if (!k){ drag={mode:'rect', a:p, b:p}; toast('Rahmen aufziehen'); }
+      draw(); }, 800);
+  }
   else if (skTool==='select'){
     skSelected = hitTest(p); renderPanel(skSelected?.type==='room' || skSelected?.type==='open'); draw();
     if (skSelected?.corner!=null && skSelected.el.varH) markFocus($('#skPanel [data-k=ch'+skSelected.corner+']'));
@@ -917,6 +947,7 @@ cv.addEventListener('pointermove', e=>{
   if(!drag) return;
   if (drag.mode==='pan'){ const c=cvPt(e); if (!drag.panned && Math.hypot(c.x-drag.c0.x,c.y-drag.c0.y) > 10*(cv.width/cv.getBoundingClientRect().width||1)) drag.panned=true; view.ox=drag.o0.ox+c.x-drag.c0.x; view.oy=drag.o0.oy+c.y-drag.c0.y; draw(); return; }
   const p=pos(e);
+  if (drag.mode==='rect'){ drag.b=p; draw(); return; }
   if (drag.mode==='new'){ drag.el.pts[1]=snap(p); }
   else {
     if (!drag.moved && !drag.held && Math.hypot(p.x-drag.start.x,p.y-drag.start.y) < 8*scale()) return;
@@ -934,7 +965,10 @@ function ptrEnd(e){
     if (Math.hypot(a.x-b.x,a.y-b.y)<10*scale()){ SK().els.pop(); dropHist(); }
     else { skSelected={type:'line',el:drag.el}; renderPanel(); }
   }
-  if (drag && drag.mode!=='pan') save();
+  if (drag?.mode==='pan' && drag.ms && !drag.panned && drag.ms.k && !drag.ms.added){ MS.set=MS.set.filter(x=>x!==drag.ms.k); renderPanel(); }   // nochmal antippen = abwählen
+  if (drag?.mode==='rect'){ const x0=Math.min(drag.a.x,drag.b.x), x1=Math.max(drag.a.x,drag.b.x), y0=Math.min(drag.a.y,drag.b.y), y1=Math.max(drag.a.y,drag.b.y), inR=q=>q.x>=x0&&q.x<=x1&&q.y>=y0&&q.y<=y1;
+    SK().els.forEach(o=>{ const q=o.type==='obj'?[o.pts[0]]:o.pts; if ((o.type==='obj'||o.type==='text'||o.type==='line'||(o.type==='poly'&&o.closed)) && q.every(inR) && !MS.set.includes(o)) MS.set.push(o); }); renderPanel(); }
+  if (drag && drag.mode!=='pan' && drag.mode!=='rect') save();
   drag=null; gestureHist=false; draw();
 }
 cv.addEventListener('pointerup', ptrEnd);
@@ -1014,6 +1048,12 @@ $('#fsRst').onclick = ()=>{ setFs(SK(),'fs','fs0'); save(); updFsBtn(); draw(); 
 const numField = (label,key,val) => `<label class="pf"><span>${label}</span><input type="number" step="any" inputmode="decimal" data-k="${key}" value="${val!=null&&!isNaN(val)?fromM(val):''}"><em>${S.unit}</em></label>`;
 function renderPanel(focusFirst){
   const box=$('#skPanel'), s=skSelected; skFocusEl=null; histInp=null;
+  if (MS.on){ box.classList.remove('hidden'); const n=MS.set.length;
+    box.innerHTML=`<h3 style="margin:0 0 4px">☑ Mehrfachauswahl · ${n} ausgewählt</h3>
+      <p class="muted" style="margin:2px 0">Antippen = hinzufügen/abwählen · lange drücken auf etwas Ausgewähltes und ziehen = alle verschieben · lange auf leere Fläche drücken und ziehen = Rahmen aufziehen</p>
+      <div class="row" style="margin-top:6px"><button class="b sm" data-m="all">Alle Objekte</button><button class="b sm" data-m="none"${n?'':' disabled'}>Auswahl leeren</button></div>
+      <div class="row" style="margin-top:6px"><button class="b sm" data-m="rot"${n?'':' disabled'}>↻ 90° drehen</button><button class="b sm" data-m="copy"${n?'':' disabled'}>⧉ Kopieren</button><button class="b sm d" data-m="del"${n?'':' disabled'}>Löschen</button><button class="b sm p" data-m="end">Fertig</button></div>`;
+    return; }
   if(!s){ box.innerHTML=''; box.classList.add('hidden'); return; }
   box.classList.remove('hidden');
   let h='';
@@ -1860,6 +1900,7 @@ function draw(){
       ctx.fillStyle='#1d2321'; ctx.font=`600 ${13*s0}px system-ui,sans-serif`; ctx.textAlign='left'; ctx.textBaseline='bottom';
       ctx.fillText((nice<1? Math.round(nice*100)+' cm' : nice+' m')+' · Maßstab', x+4*s0, y-9*s0); ctx.restore();
     }
+    msDraw(sc);
     renderRooms();
   };
   if (s.bg){ let im=imgCache[s.id]; if(!im){ im=new Image(); im.onload=()=>draw(); im.src=s.bg; imgCache[s.id]=im; } if(im.complete){ ctx.drawImage(im,0,0,s.w,s.h); finish(); } }
