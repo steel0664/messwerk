@@ -977,7 +977,7 @@ function hitTest(p){
     else if (el.type==='line'){ if(distSeg(p,el.pts[0],el.pts[1])<R) return {type:'line',el}; }
     else if (el.type==='poly'){ const n=el.pts.length, segs=el.closed?n:n-1; for(let i=0;i<segs;i++){ const [a,b]=segPts(el,i); if(distSeg(p,a,b)<R) return {type:'seg',el,i}; } }
   }
-  for (const pass of [0,1]) for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='obj' && (lvlOf(el)==='ebene')===!!pass && inPoly(p,objCorners(el))) return {type:'obj',el}; }
+  for (const pass of [0,1]) for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='obj' && (lvlOf(el)==='ebene')===!!pass && inPoly(p,lvlPx(el))) return {type:'obj',el}; }
   for (let k=els.length-1;k>=0;k--){ const el=els[k]; if(el.type==='poly' && el.closed && inPoly(p,el.pts)) return {type:'room',el}; }
   return null;
 }
@@ -1096,6 +1096,9 @@ function applyPanel(inp){
     case 'objd': s.el.d=num; break;
     case 'objh': s.el.h=num; break;
     case 'objz': s.el.z=num||0; break;
+    case 'lcw': s.el.lcw=num; railFix(s.el); break;
+    case 'lcd': s.el.lcd=num; railFix(s.el); break;
+    case 'lch': if (num>0) s.el.lch=num; else delete s.el.lch; railFix(s.el); break;
     case 'model': if (inp.value) s.el.model=inp.value; else delete s.el.model; save(); renderPanel(); draw(); return;
     case 'ocol': s.el.color=inp.value; break;
     case 'value': s.el.value=num; break;
@@ -1128,6 +1131,7 @@ $('#skPanel').addEventListener('change', e=>{
   if (e.target.dataset.k==='zarge'){ const s=skSelected; pushHist(); zargeToggle(s.o, s.el, e.target.checked); save(); renderPanel(); draw(); if (e.target.checked) markFocus($('#skPanel [data-k=zb]')); return; }
   if (/^dk(I|To|J)$/.test(e.target.dataset.k||'')){ const k=e.target.dataset.k; dockUI[k==='dkI'?'i':k==='dkTo'?'to':'j']=e.target.value; dockUI.open=true; if(k==='dkTo') dockUI.j=null; renderPanel(); return; }
   if (e.target.dataset.k==='seg'){ applyScale(skSelected.el); save(); draw(); return; }
+  if (/^(lcw|lcd|lch)$/.test(e.target.dataset.k||'')){ renderPanel(); return; }
   if (e.target.dataset.k==='value' && skSelected.type==='line'){ scaleLine(skSelected.el); save(); draw(); return; }
   if (e.target.dataset.k==='autoScale'){ const s=skSelected; pushHist(); s.el.autoScale=e.target.checked; if(s.el.autoScale) applyScale(s.el); save(); draw(); return; }
   if (/^ang\d+$/.test(e.target.dataset.k||'')){ applyScale(skSelected.el); save(); renderPanel(); draw(); return; }
@@ -1149,6 +1153,11 @@ $('#skPanel').addEventListener('click', e=>{
   const a=e.target.dataset.a, s=skSelected; if(!a||!s) return;
   if (a==='fs+'||a==='fs-'||a==='fs0'){ const f=fsTarget(s); if(!f) return; pushHist(); setFs(f.o,f.k,a); save(); renderPanel(); draw(); return; }
   if (['addDoor','addWin','flip','swing','rotL','rot90','rotR'].includes(a)) pushHist();
+  if (a==='lform'){ pushHist(); if (e.target.dataset.v==='L'){ s.el.lform='L'; s.el.lcw ??= Math.round(s.el.w*50)/100; s.el.lcd ??= Math.round(s.el.d*50)/100; railDefault(s.el); } else { delete s.el.lform; s.el.rail={front:true}; delete s.el.railN; } save(); renderPanel(); draw(); return; }
+  if (a==='lcorner'){ pushHist(); s.el.lcorner=e.target.dataset.v; railDefault(s.el); save(); renderPanel(); draw(); return; }
+  if (a==='lch'){ pushHist(); const v=e.target.dataset.v, P=lvlPoly({...s.el,lch:0}); const mx=Math.max(s.el.lcw??s.el.w/2, s.el.lcd??s.el.d/2);
+    if (v==='0') delete s.el.lch; else s.el.lch = v==='full' ? Math.round(mx*100)/100 : Math.round(Math.min(s.el.lcw??s.el.w/2, s.el.lcd??s.el.d/2)*50)/100;
+    railDefault(s.el); save(); renderPanel(); draw(); return; }
   if (a==='rail'){ pushHist(); const k=e.target.dataset.s; (s.el.rail ||= {})[k]=!s.el.rail[k]; save(); renderPanel(); draw(); return; }
   if (a==='posts'){ pushHist(); s.el.posts = s.el.posts===false; save(); renderPanel(); draw(); return; }
   if (a==='onLevel'){ pushHist(); const lv=levelUnder(s.el); s.el.z = e.target.dataset.v==='1'&&lv ? lvlTop(lv) : 0; save(); renderPanel(); draw(); return; }
@@ -1246,13 +1255,33 @@ const lvlOf = el => el?.type==='obj' && !isCeil(el) && LVL.includes(furnOf(el)) 
 const lvlTop = e => (e.z||0)+(e.h??0.2);
 const levelsAll = ex => SK().els.filter(e=>e!==ex && lvlOf(e)==='ebene');
 function nearestLevel(el){ const L=levelsAll(el); if(!L.length) return null; const c=el.pts[0], dd=e=>Math.hypot(e.pts[0].x-c.x,e.pts[0].y-c.y); return L.reduce((a,b)=>dd(b)<dd(a)?b:a); }
-function levelUnder(el){ return levelsAll(el).find(lv=>inPoly(el.pts[0],objCorners(lv))); }
+function levelUnder(el){ return levelsAll(el).find(lv=>inPoly(el.pts[0],lvlPx(lv))); }
+// Grundriss der Zwischendecke (lokal, Meter; x nach rechts, z nach vorne): Rechteck oder L-Form, Innenecke wahlweise schräg (Trapez)
+function lvlPoly(el){
+  const w=el.w||1, d=el.d||1, hw=w/2, hd=d/2;
+  if (el.lform!=='L') return [[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]];
+  const a=Math.max(0.05,Math.min(el.lcw??w/2, w-0.05)), b=Math.max(0.05,Math.min(el.lcd??d/2, d-0.05)), t=Math.max(0,el.lch||0), tx=Math.min(t,a), tz=Math.min(t,b);
+  let P=[[-hw,-hd],[hw,-hd],[hw,hd-b], ...(t>0?[[hw-a+tx,hd-b],[hw-a,hd-b+tz]]:[[hw-a,hd-b]]), [hw-a,hd],[-hw,hd]];
+  P=P.filter((q,i)=>{ const r=P[(i+1)%P.length]; return Math.hypot(q[0]-r[0],q[1]-r[1])>1e-6; });
+  const c=el.lcorner||'fr'; if (c[1]==='l') P=P.map(([x,z])=>[-x,z]).reverse(); if (c[0]==='b') P=P.map(([x,z])=>[x,-z]).reverse();
+  return P;
+}
+const polyA = P => Math.abs(P.reduce((s,q,i)=>{ const r=P[(i+1)%P.length]; return s+q[0]*r[1]-r[0]*q[1]; },0))/2;
+const inPolyL = (x,z,P) => inPoly({x,y:z}, P.map(([a,b])=>({x:a,y:b})));
+function lvlPx(el){ if (lvlOf(el)!=='ebene') return objCorners(el); const ppm=objPPM(el), c=el.pts[0], a=(el.rot||0)*Math.PI/180, co=Math.cos(a), si=Math.sin(a);
+  return lvlPoly(el).map(([x,y])=>({x:c.x+(x*co-y*si)*ppm, y:c.y+(x*si+y*co)*ppm})); }
+// Geländer-Schlüssel je Kante (Rechteck: hinten/rechts/vorne/links wie bisher; L-Form: Kante 1…n)
+const railKeys = el => el.lform==='L' ? lvlPoly(el).map((_,i)=>'e'+i) : ['back','right','front','left'];
+function railDefault(el){ const P=lvlPoly(el), hd=(el.d||1)/2, back=z=>Math.abs(z+hd)<1e-6; el.rail={};
+  railKeys(el).forEach((k,i)=>{ const A=P[i], B=P[(i+1)%P.length]; if (!back(A[1]) && !back(B[1])) el.rail[k]=true; }); el.railN=P.length; }
+function railFix(el){ if (el.lform==='L' && el.railN!==lvlPoly(el).length) railDefault(el); }
 function stairSteps(el){ const H=el.h||2.4, wd=lvlOf(el)==='wendel', n=Math.max(wd?3:2,Math.round(H/(wd?0.19:0.18))); return {n, rise:H/n, go: wd?null:(el.d||3)/n}; }
 function stFit(st, lv){ st.h=Math.round(lvlTop(lv)*100)/100; if (lvlOf(st)!=='wendel'){ const n=Math.max(2,Math.round(st.h/0.18)); st.d=Math.round(n*0.26*100)/100; } }
 function stairPlace(st, lv, side){
   const ppm=objPPM(lv), a=(lv.rot||0)*Math.PI/180, co=Math.cos(a), si=Math.sin(a), wd=lvlOf(st)==='wendel', r=(st.w||1.6)/2, c=lv.pts[0];
   let x, y; if (side && !wd){ x=lv.w/2+st.d/2; y=-lv.d/2+st.w/2; st.rot=((lv.rot||0)-90+360)%360; }   // seitlich, an der Wand entlang
-  else { x=wd ? lv.w/2-0.45*r-0.05 : lv.w/2-st.w/2; y=wd ? lv.d/2+r/2 : lv.d/2+st.d/2; st.rot=lv.rot||0; }   // vor der Vorderkante
+  else { const P=lvlPoly(lv), hd=lv.d/2, xs=P.filter(q=>Math.abs(q[1]-hd)<1e-6).map(q=>q[0]), xR=xs.length?Math.max(...xs):lv.w/2;   // rechtes Ende der vordersten Kante
+    x=wd ? xR-0.45*r-0.05 : xR-st.w/2; y=wd ? hd+r/2 : hd+st.d/2; st.rot=lv.rot||0; }   // vor der Vorderkante
   x*=ppm; y*=ppm; st.z=0; st.pts=[{x:c.x+x*co-y*si, y:c.y+x*si+y*co}];
 }
 function fitsRoom(el, ref){ const r=SK().els.find(x=>x.type==='poly'&&x.closed&&inPoly(ref.pts[0],x.pts)); if(!r) return true; const c=el.pts[0];
@@ -1268,7 +1297,7 @@ const stairExit = (kind,w,d) => kind==='wendel' ? {x:0.433*w/2, z:-w/4, b:0.866*
 const cmTxt = v => Math.round(v*100)+' cm';
 function lvlInfo(el){
   if (lvlOf(el)==='ebene'){ const top=lvlTop(el), up=ceilAt(el.pts[0])-top;
-    return `Boden oben auf <b>${fmt(top)}</b> · Kopfhöhe oben <b>${fmt(up)}</b>${up<2?' ⚠️ wenig – Raumhöhe prüfen':''} · Fläche <b>${fmt((el.w||0)*(el.d||0),'area')}</b>`; }
+    return `Boden oben auf <b>${fmt(top)}</b> · Kopfhöhe oben <b>${fmt(up)}</b>${up<2?' ⚠️ wenig – Raumhöhe prüfen':''} · Fläche <b>${fmt(polyA(lvlPoly(el)),'area')}</b>`; }
   const {n,rise,go}=stairSteps(el);
   return `${n} Stufen · Steigung <b>${cmTxt(rise)}</b>${go?` · Auftritt <b>${cmTxt(go)}</b>`:''}${rise>0.21||(go&&go<0.21)?' ⚠️ sehr steil':''}`;
 }
@@ -1277,11 +1306,18 @@ function lvlPanel(el){
   const rot=`<div class="row" style="margin-top:4px"><span class="muted">Drehung ${Math.round(el.rot||0)}°</span><button class="b sm" data-a="rotL">↺ 15°</button><button class="b sm" data-a="rot90">↻ 90°</button><button class="b sm" data-a="rotR">↻ 15°</button></div>`;
   const col=`<label class="pf"><span>Farbe (Holz/Belag)</span><input type="color" data-k="ocol" value="${el.color||(m==='ebene'?'#c8ad86':'#b08a5a')}" style="height:34px"></label>`;
   const head=`<label class="pf"><span>Name</span><input data-k="label" value="${esc(el.name||'')}"></label><div class="row tpl" style="margin:4px 0">${tpl}</div>`;
-  if (m==='ebene'){ const R=el.rail||{}, sb=(k,t)=>`<button class="b sm${R[k]?' p':''}" data-a="rail" data-s="${k}">${t}</button>`;
+  if (m==='ebene'){ railFix(el); const R=el.rail||{}, sb=(k,t)=>`<button class="b sm${R[k]?' p':''}" data-a="rail" data-s="${k}">${t}</button>`, isL=el.lform==='L';
+    const cb=(v,t)=>`<button class="b sm${(el.lcorner||'fr')===v?' p':''}" data-a="lcorner" data-v="${v}">${t}</button>`;
     return `<b>🟫 Zwischendecke / Galerie</b>${head}
-      ${numField('Breite','objw',el.w)}${numField('Tiefe','objd',el.d)}${numField('Höhe Unterkante (Kopfhöhe darunter)','objz',el.z||0)}${numField('Deckenstärke','objh',el.h)}
+      <div class="row" style="margin:4px 0"><span class="muted">Form:</span><button class="b sm${isL?'':' p'}" data-a="lform" data-v="rect">▭ Rechteck</button><button class="b sm${isL?' p':''}" data-a="lform" data-v="L">⌐ L-Form</button></div>
+      ${numField(isL?'Breite gesamt':'Breite','objw',el.w)}${numField(isL?'Tiefe gesamt':'Tiefe','objd',el.d)}
+      ${isL ? `<div class="row" style="margin:4px 0"><span class="muted">Aussparung:</span>${cb('fr','vorne rechts')}${cb('fl','vorne links')}${cb('br','hinten rechts')}${cb('bl','hinten links')}</div>`
+          +numField('Aussparung Breite','lcw',el.lcw??el.w/2)+numField('Aussparung Tiefe','lcd',el.lcd??el.d/2)
+          +numField('Schräger Übergang (Trapez) – Länge der Abschrägung an der Innenecke, 0 = rechtwinklig','lch',el.lch||0)
+          +`<div class="row" style="margin:4px 0"><button class="b sm" data-a="lch" data-v="0">∟ rechtwinklig</button><button class="b sm" data-a="lch" data-v="half">◺ etwas schräg</button><button class="b sm" data-a="lch" data-v="full">◣ ganz schräg (Trapez)</button></div>` : ''}${numField('Höhe Unterkante (Kopfhöhe darunter)','objz',el.z||0)}${numField('Deckenstärke','objh',el.h)}
       <p class="muted lvinfo" style="margin:2px 0">${lvlInfo(el)}</p>
-      <div class="row" style="margin-top:4px"><span class="muted">Geländer:</span>${sb('front','vorne')}${sb('left','links')}${sb('right','rechts')}${sb('back','hinten')}</div>
+      <div class="row" style="margin-top:4px"><span class="muted">Geländer:</span>${isL ? railKeys(el).map((k,i)=>sb(k,'Kante '+(i+1))).join('') : sb('front','vorne')+sb('left','links')+sb('right','rechts')+sb('back','hinten')}</div>
+      ${isL?'<p class="muted" style="margin:2px 0">Die Kanten-Nummern stehen in der Skizze an der ausgewählten Zwischendecke.</p>':''}
       <div class="row" style="margin-top:4px"><button class="b sm${el.posts!==false?' p':''}" data-a="posts">Stützen vorne</button><button class="b sm" data-a="toWall">🧲 An nächste Wand</button><button class="b sm p" data-a="addStair" data-v="treppe">🪜 + Treppe</button><button class="b sm" data-a="addStair" data-v="wendel">🌀 + Wendeltreppe</button></div>
       <p class="muted" style="margin:2px 0">Die dicke Kante ist vorne. An der Stelle, wo eine Treppe oben ankommt, lässt das Geländer automatisch eine Lücke. Möbel oben: Möbel auf die Fläche ziehen und „⬆ Auf die Zwischendecke“ tippen.</p>
       ${col}${rot}`; }
@@ -1696,16 +1732,18 @@ function drawLvl(el,sc,tf){   // Zwischendecke: gestrichelt + schraffiert; Trepp
   const arrow=(A,B)=>{ line(A,B); const an=Math.atan2(B.y-A.y,B.x-A.x), k=9*sc; ctx.beginPath(); ctx.moveTo(B.x,B.y); ctx.lineTo(B.x-k*Math.cos(an-0.45),B.y-k*Math.sin(an-0.45)); ctx.lineTo(B.x-k*Math.cos(an+0.45),B.y-k*Math.sin(an+0.45)); ctx.closePath(); ctx.fill(); };
   ctx.save(); ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=2*sc;
   const w=el.w||1, d=el.d||1;
-  if (m==='ebene'){
+  if (m==='ebene'){ const q=lvlPx(el), keys=railKeys(el);
     ctx.beginPath(); q.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath();
     ctx.fillStyle=sel?'rgba(230,126,34,.12)':'rgba(46,109,164,.08)'; ctx.fill(); ctx.setLineDash([9*sc,5*sc]); ctx.stroke(); ctx.setLineDash([]);
     ctx.save(); ctx.clip(); ctx.globalAlpha=.3; ctx.lineWidth=1*sc; const xs=q.map(p=>p.x), ys=q.map(p=>p.y), x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys), st=14*sc;
     for (let t=x0-(y1-y0); t<x1; t+=st) line({x:t,y:y1},{x:t+(y1-y0),y:y0}); ctx.restore();
-    ctx.lineWidth=4*sc; const sides={back:[0,1],right:[1,2],front:[2,3],left:[3,0]};
-    Object.entries(sides).forEach(([k,[i,j]])=>{ if (el.rail?.[k]) line(q[i],q[j]); });
+    ctx.lineWidth=4*sc; keys.forEach((k,i)=>{ if (el.rail?.[k]) line(q[i],q[(i+1)%q.length]); });
     ctx.restore();
-    label(c.x, c.y-11*sc*tf, (el.name||'Zwischendecke')+' · oben ↑'+f(lvlTop(el)), col, sc*0.8*tf);
-    label(c.x, c.y+11*sc*tf, f(w)+'×'+f(d)+' · '+fmt(w*d,'area'), col, sc*0.7*tf); return; }
+    if (sel && el.lform==='L') q.forEach((p,i)=>{ const r=q[(i+1)%q.length]; label((p.x+r.x)/2,(p.y+r.y)/2,String(i+1),col,sc*0.7*tf); });
+    const lc = el.lform==='L' ? (()=>{ const P=lvlPoly(el); let best=null; for (let gx=1;gx<10;gx++) for (let gz=1;gz<10;gz++){ const x=-w/2+w*gx/10, z=-d/2+d*gz/10; if(!inPolyL(x,z,P)) continue;   // Beschriftung in den breiten Teil
+        const dd=Math.min(...P.map((A,i)=>{ const B=P[(i+1)%P.length]; return distSeg({x,y:z},{x:A[0],y:A[1]},{x:B[0],y:B[1]}); })); if(!best||dd>best.dd) best={x,z,dd}; } return best?L(best.x,best.z):c; })() : c;
+    label(lc.x, lc.y-11*sc*tf, (el.name||'Zwischendecke')+' · oben ↑'+f(lvlTop(el)), col, sc*0.8*tf);
+    label(lc.x, lc.y+11*sc*tf, (el.lform==='L'?'L-Form ':'')+f(w)+'×'+f(d)+' · '+fmt(polyA(lvlPoly(el)),'area'), col, sc*0.7*tf); return; }
   const {n}=stairSteps(el);
   ctx.fillStyle=sel?'rgba(230,126,34,.14)':'rgba(138,90,43,.12)';
   if (m==='wendel'){ const r=w/2, th0=4*Math.PI/3, tot=4*Math.PI/3, dl=tot/n, P2=(rr,t)=>L(rr*Math.sin(t), rr*Math.cos(t));
@@ -2360,11 +2398,11 @@ function build3D(){
       return; }
     if (fm==='glb') return;
     let lo=null;
-    if (fm==='ebene'){ const ry=-(el.rot||0)*Math.PI/180, top=(el.z||0)+h, gaps={front:[],back:[],left:[],right:[]};
-      stairsW.forEach(S2=>{ if (Math.abs(S2.h-top)>0.3) return; const ex=stairExit(S2.kind,S2.w,S2.d), wp=rotY(ex.x,ex.z,S2.ry), l=rotY(S2.cx+wp.x-c.x, S2.cz+wp.z-c.z, -ry), nr=(v,t)=>Math.abs(v-t)<0.3;
-        if (nr(l.z,d/2) && Math.abs(l.x)<w/2+0.3) gaps.front.push([l.x-ex.b/2,l.x+ex.b/2]); if (nr(l.z,-d/2) && Math.abs(l.x)<w/2+0.3) gaps.back.push([l.x-ex.b/2,l.x+ex.b/2]);
-        if (nr(l.x,w/2) && Math.abs(l.z)<d/2+0.3) gaps.right.push([l.z-ex.b/2,l.z+ex.b/2]); if (nr(l.x,-w/2) && Math.abs(l.z)<d/2+0.3) gaps.left.push([l.z-ex.b/2,l.z+ex.b/2]); });
-      lo={rail:el.rail||{}, posts:el.posts!==false, z:el.z||0, gaps}; v3.lvls.push({cx:c.x, cz:c.z, ry, w, d, top}); }
+    if (fm==='ebene'){ const ry=-(el.rot||0)*Math.PI/180, top=(el.z||0)+h, P=lvlPoly(el), keys=railKeys(el), gaps={};
+      stairsW.forEach(S2=>{ if (Math.abs(S2.h-top)>0.3) return; const ex=stairExit(S2.kind,S2.w,S2.d), wp=rotY(ex.x,ex.z,S2.ry), l=rotY(S2.cx+wp.x-c.x, S2.cz+wp.z-c.z, -ry);
+        P.forEach((A,i)=>{ const B=P[(i+1)%P.length], Le=Math.hypot(B[0]-A[0],B[1]-A[1]), ux=(B[0]-A[0])/Le, uz=(B[1]-A[1])/Le, t=(l.x-A[0])*ux+(l.z-A[1])*uz, dn=Math.abs((l.x-A[0])*-uz+(l.z-A[1])*ux);
+          if (dn<0.3 && t>-0.3 && t<Le+0.3) (gaps[keys[i]] ||= []).push([t-ex.b/2, t+ex.b/2]); }); });
+      lo={rail:el.rail||{}, keys, poly:P, posts:el.posts!==false, z:el.z||0, gaps}; v3.lvls.push({cx:c.x, cz:c.z, ry, w, d, top, poly:P}); }
     if (fm){ const grp=furnModel(THREE, fm, w, d, h, el.color || (fts[4]?.avg) || null, lo); grp.position.set(c.x, el.z||0, c.z); grp.rotation.y=-(el.rot||0)*Math.PI/180; g.add(grp); return; }
     const om=new THREE.Mesh(bg,omat);
     om.position.set(c.x,0,c.z); om.rotation.y=-(el.rot||0)*Math.PI/180; g.add(om);
@@ -2456,16 +2494,19 @@ function furnModel(T, kind, w, d, h, color, lo){
       cyl(-hw+.08,h+.1,0,.015,.015,.2,chrome,10); break; }
     case 'dusche': { box(0,.03,0,w,.06,d,white); box(0,1.0,hd,w,2.0-.06,.008,glass); box(hw,1.0,0,.008,2.0-.06,d,glass);
       cyl(-hw+.05,1.1,-hd+.05,.012,.012,2.0,chrome,10); cyl(-hw+.05,Math.min(h,2.1)-.05,-hd+.15,.08,.08,.015,chrome,20); break; }
-    case 'ebene': { box(0,h/2,0,w,h,d,mMain); box(0,.004,0,w-.004,.008,d-.004,white);
-      const post=M('#7c7f82',{m:.6,r:.35}); if (lo?.posts && lo.z>0.3) [-1,1].forEach(a=>box(a*(hw-.06),-lo.z/2,hd-.06,.1,lo.z,.1,post));
-      const rh=1.0, cut=(len,gs)=>{ let segs=[[-len/2,len/2]]; (gs||[]).forEach(([g0,g1])=>{ segs=segs.flatMap(([a,b])=> g1<=a||g0>=b ? [[a,b]] : [[a,Math.max(a,g0)],[Math.min(b,g1),b]]); }); return segs.filter(([a,b])=>b-a>0.06); };
-      const side=(k,len,put)=>{ if (!lo?.rail?.[k]) return; cut(len,lo.gaps?.[k]).forEach(([a,b])=>{ const m=(a+b)/2, L=b-a; put(m,L,(x,y,z,bw,bh,bd,mt)=>box(x,y,z,bw,bh,bd,mt)); [a,b].forEach(e=>put(e,0,null,true)); }); };
-      const P2=(along,L,across,k)=>({along,L,across,k});
-      [['front',w,hd,'x'],['back',w,-hd,'x'],['left',d,-hw,'z'],['right',d,hw,'z']].forEach(([k,len,off,ax])=>side(k,len,(m,L,_,isPost)=>{
-        const B=(a,y,c,la,hh,lc,mt)=> ax==='x' ? box(a,y,c,la,hh,lc,mt) : box(c,y,a,lc,hh,la,mt);
-        const inset=off-Math.sign(off)*.03;
-        if (isPost){ B(m,h+rh/2,inset,.04,rh,.04,chrome); return; }
-        B(m,h+rh/2,inset,L,rh-.1,.012,glass); B(m,h+rh,inset,L+.02,.04,.06,mDark); }));
+    case 'ebene': { const P=lo?.poly||[[-hw,-hd],[hw,-hd],[hw,hd],[-hw,hd]], keys=lo?.keys||['back','right','front','left'];
+      const sh=new T.Shape(P.map(([x,z])=>new T.Vector2(x,z))), sg=new T.ExtrudeGeometry(sh,{depth:h, bevelEnabled:false}); sg.rotateX(Math.PI/2); sg.translate(0,h,0); G.add(new T.Mesh(sg,mMain));
+      const ug=new T.ShapeGeometry(sh); ug.rotateX(Math.PI/2); ug.translate(0,-.003,0); G.add(new T.Mesh(ug,M('#f7f7f5',{r:.5,side:T.DoubleSide})));
+      const inside=(x,z)=>inPolyL(x,z,P), nIn=(A,B)=>{ const L=Math.hypot(B[0]-A[0],B[1]-A[1]), ux=(B[0]-A[0])/L, uz=(B[1]-A[1])/L, mx=(A[0]+B[0])/2, mz=(A[1]+B[1])/2; return inside(mx-uz*.02, mz+ux*.02) ? [-uz,ux] : [uz,-ux]; };
+      const post=M('#7c7f82',{m:.6,r:.35});
+      if (lo?.posts && lo.z>0.3) P.forEach((V,i)=>{ if (Math.abs(V[1]+hd)<1e-6) return; const A=P[(i-1+P.length)%P.length], B=P[(i+1)%P.length], n1=nIn(A,V), n2=nIn(V,B);
+        const px=V[0]+(n1[0]+n2[0])*.06, pz=V[1]+(n1[1]+n2[1])*.06; if (!inside(px,pz)) return; box(px,-lo.z/2,pz,.1,lo.z,.1,post); });   // nur an Außenecken, nicht an der Wand
+      const rh=1.0, cut=(len,gs)=>{ let segs=[[0,len]]; (gs||[]).forEach(([g0,g1])=>{ segs=segs.flatMap(([a,b])=> g1<=a||g0>=b ? [[a,b]] : [[a,Math.max(a,g0)],[Math.min(b,g1),b]]); }); return segs.filter(([a,b])=>b-a>0.06); };
+      const bar=(cx,cy,cz,len,hh,th,ang,mt)=>{ const me=new T.Mesh(new T.BoxGeometry(len,hh,th),mt); me.position.set(cx,cy,cz); me.rotation.y=ang; G.add(me); };
+      P.forEach((A,i)=>{ if (!lo?.rail?.[keys[i]]) return; const B=P[(i+1)%P.length], Le=Math.hypot(B[0]-A[0],B[1]-A[1]), ux=(B[0]-A[0])/Le, uz=(B[1]-A[1])/Le, n=nIn(A,B), ang=Math.atan2(-uz,ux);
+        cut(Le,lo.gaps?.[keys[i]]).forEach(([a,b])=>{ const m=(a+b)/2, at=t=>[A[0]+ux*t+n[0]*.03, A[1]+uz*t+n[1]*.03], [mx,mz]=at(m);
+          bar(mx,h+rh/2,mz,b-a,rh-.1,.012,ang,glass); bar(mx,h+rh,mz,b-a+.02,.04,.06,ang,mDark);
+          [a,b].forEach(t=>{ const [x,z]=at(t); box(x,h+rh/2,z,.04,rh,.04,chrome); }); }); });
       break; }
     case 'treppe': { const n=Math.max(2,Math.round(h/0.18)), r=h/n, g=d/n;
       for (let i=0;i<n;i++) box(0,(i+1)*r-.02,hd-g*(i+.5),w-.08,.04,g+.02,mMain);
@@ -2532,7 +2573,7 @@ function walkFloor(q, y){
       const sy=(Math.floor(rel/(tot/S2.n))+1)*S2.h/S2.n; if (Math.abs(sy-y)<tol) return sy; if (y<tol && sy<tol) return 0; return null; }
     if (Math.abs(l.x)<S2.w/2 && Math.abs(l.z)<S2.d/2){ const sy=Math.max(0,Math.min(1,(S2.d/2-l.z)/S2.d))*S2.h; if (Math.abs(sy-y)<tol) return sy; return null; }
   }
-  for (const L of v3.lvls||[]){ const l=rotY(q.x-L.cx, q.z-L.cz, -L.ry); if (Math.abs(l.x)<L.w/2 && Math.abs(l.z)<L.d/2 && Math.abs(L.top-y)<tol) return L.top; }
+  for (const L of v3.lvls||[]){ const l=rotY(q.x-L.cx, q.z-L.cz, -L.ry); if (inPolyL(l.x,l.z,L.poly) && Math.abs(L.top-y)<tol) return L.top; }
   return y<tol ? 0 : null;
 }
 function walkRoomAt(p){ return v3.roomsW.find(r=>inPolyXZ(p,r.pts)); }
